@@ -10,6 +10,8 @@ export interface IOrder extends Document {
     images: string[];
     seller: mongoose.Types.ObjectId;
     quantity: number;
+    settlementId?: mongoose.Types.ObjectId;
+    settledAt?: Date;
   }[];
   isPaid: boolean;
   totalAmount: number;
@@ -95,6 +97,8 @@ const orderSchema = new mongoose.Schema<IOrder>(
         images: [String],
         quantity: { type: Number, min: 0.001, max: 10000, required: true },
         seller: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        settlementId: { type: mongoose.Schema.Types.ObjectId, ref: "Settlement", default: null },
+        settledAt: { type: Date },
       },
     ],
     paymentMethod: {

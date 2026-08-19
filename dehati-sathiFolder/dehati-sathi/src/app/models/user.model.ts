@@ -5,7 +5,8 @@ const payoutSchema = new Schema({
     amount: { type: Number, required: true },
     date: { type: Date, default: Date.now },
     note: { type: String },
-    adminId: { type: Schema.Types.ObjectId, ref: "User" }
+    adminId: { type: Schema.Types.ObjectId, ref: "User" },
+    settlementId: { type: Schema.Types.ObjectId, ref: "Settlement" }
 });
 
 // 2. Interface (Must match Schema)

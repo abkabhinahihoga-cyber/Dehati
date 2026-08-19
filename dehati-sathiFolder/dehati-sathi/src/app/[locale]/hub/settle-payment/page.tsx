@@ -14,6 +14,8 @@ interface SellerSettlement {
   pendingEarnings: number
   taxAmount: number
   netPayable: number
+  settlementPending: boolean
+  pendingExpiresAt?: string | null
 }
 
 export default function HubSettlementPage() {
@@ -32,7 +34,7 @@ export default function HubSettlementPage() {
     gross: isHindi ? 'कुल कमाई' : 'Gross Earnings',
     paid: isHindi ? 'अब तक भुगतान' : 'Already Paid',
     pending: isHindi ? 'बकाया राशि' : 'Pending Amount',
-    tax: isHindi ? '4% सरकारी कर' : '4% Govt. Tax',
+    tax: isHindi ? '4% निपटान कटौती' : '4% Settlement Deduction',
     net: isHindi ? 'शुद्ध भुगतान' : 'Net Payable',
     settle: isHindi ? 'भुगतान करें' : 'Settle Payment',
     settling: isHindi ? 'प्रोसेस हो रहा है...' : 'Processing...',
@@ -58,7 +60,11 @@ export default function HubSettlementPage() {
     setLoading(true)
     try {
       const { data } = await axios.get('/api/hub/settle-payment')
-      if (data.success) setSellers(data.sellers)
+      if (data.success) {
+        setSellers(data.sellers)
+        const pendingSeller = (data.sellers as SellerSettlement[]).find(seller => seller.settlementPending)
+        setWaitingCodeFor(pendingSeller?._id || null)
+      }
     } catch {
       toast.error(isHindi ? 'डेटा लोड करने में विफल' : 'Failed to load data')
     } finally {
@@ -80,12 +86,13 @@ export default function HubSettlementPage() {
     try {
       const { data } = await axios.post('/api/hub/settle-payment/initiate', {
         sellerId: seller._id,
-        amount: seller.pendingEarnings,
-        netPayable: seller.netPayable,
-        taxAmount: seller.taxAmount,
       })
       if (data.success) {
-        toast.success(isHindi ? 'OTP विक्रेता को भेज दिया गया है।' : 'OTP sent to seller via notification.')
+        toast.success(
+          isHindi
+            ? `₹${data.netAmount} के लिए OTP विक्रेता को भेज दिया गया है।`
+            : `OTP for ₹${data.netAmount} sent to the seller.`,
+        )
         setWaitingCodeFor(seller._id)
         setOtpCode('')
       }
@@ -97,7 +104,7 @@ export default function HubSettlementPage() {
   }
 
   const handleVerify = async (seller: SellerSettlement) => {
-    if (!otpCode || otpCode.length < 4) {
+    if (!/^\d{6}$/.test(otpCode)) {
       return toast.error(isHindi ? 'कृपया सही OTP दर्ज करें' : 'Please enter a valid OTP')
     }
 
@@ -105,10 +112,7 @@ export default function HubSettlementPage() {
     try {
       const { data } = await axios.post('/api/hub/settle-payment', {
         sellerId: seller._id,
-        amount: seller.pendingEarnings,
-        netPayable: seller.netPayable,
-        taxAmount: seller.taxAmount,
-        code: otpCode.toUpperCase()
+        code: otpCode,
       })
       if (data.success) {
         toast.success(isHindi ? 'भुगतान सफलतापूर्वक हो गया!' : 'Payment settled successfully!')
@@ -186,8 +190,8 @@ export default function HubSettlementPage() {
         <AlertCircle className="w-5 h-5 text-orange-600 shrink-0" />
         <p className="text-sm text-orange-700 font-medium">
           {isHindi
-            ? 'सभी भुगतानों पर 4% सरकारी कर (Government Tax) काटा जाता है।'
-            : '4% Government Tax is deducted from all settlements before payment.'}
+            ? 'अभी 4% निपटान कटौती लागू है। लॉन्च से पहले कर और लेखांकन नियम चार्टर्ड अकाउंटेंट से सत्यापित करें।'
+            : 'A 4% settlement deduction is currently configured. Validate the tax and accounting treatment with a qualified accountant before launch.'}
         </p>
       </div>
 
@@ -250,7 +254,7 @@ export default function HubSettlementPage() {
                           type="text"
                           placeholder={t.enterCode}
                           value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value)}
+                          onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                           className="px-3 py-2 border border-gray-300 rounded-xl text-center font-bold tracking-widest uppercase focus:ring-2 focus:ring-indigo-500 outline-none w-full md:w-48"
                           maxLength={6}
                         />

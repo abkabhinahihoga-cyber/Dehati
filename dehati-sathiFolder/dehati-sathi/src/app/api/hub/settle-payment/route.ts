@@ -1,149 +1,348 @@
-import { NextRequest, NextResponse } from "next/server";
-import connectDb from "@/lib/db";
-import Hub from "@/app/models/hub.model";
-import User from "@/app/models/user.model";
-import Order from "@/app/models/order.model";
-import Notification from "@/app/models/notification.model";
 import { auth } from "@/auth";
+import Hub from "@/app/models/hub.model";
+import Notification from "@/app/models/notification.model";
+import Order from "@/app/models/order.model";
+import Settlement from "@/app/models/settlement.model";
+import User from "@/app/models/user.model";
+import connectDb from "@/lib/db";
+import {
+  calculateLegacyPaid,
+  calculateSettlementAmounts,
+  roundSettlementMoney,
+  verifySettlementCode,
+} from "@/lib/settlement";
+import mongoose from "mongoose";
+import { NextRequest, NextResponse } from "next/server";
 
-// Generate a random 6-char alphanumeric settlement code
-function generateSettlementCode(): string {
-  return Math.random().toString(36).toUpperCase().slice(2, 8);
-}
+const MAX_CODE_ATTEMPTS = 5;
+const CODE_LOCK_MS = 15 * 60 * 1000;
 
-// GET: Get unsettled earnings for each connected seller in the hub
 export async function GET() {
   try {
-    await connectDb();
     const session = await auth();
-    if (session?.user?.role !== "hub") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
+    if (session?.user?.role !== "hub" || !session.user.id) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const hub = await Hub.findOne({ managerId: session.user.id }).lean() as any;
-    if (!hub) return NextResponse.json({ error: "Hub not found" }, { status: 404 });
+    await connectDb();
+    const hub = await Hub.findOne({ managerId: session.user.id, isActive: true }).lean();
+    if (!hub) return NextResponse.json({ error: "Active hub not found" }, { status: 404 });
 
-    // Get all connected sellers
-    const sellers = await User.find({ connectedHub: hub._id, role: "seller" })
-      .select("_id name mobile walletBalance totalEarnings payoutHistory")
+    const sellers = await User.find({
+      connectedHub: hub._id,
+      role: "seller",
+      sellerStatus: "approved",
+      isBlocked: { $ne: true },
+    })
+      .select("_id name mobile payoutHistory")
       .lean();
+    const sellerIds = sellers.map((seller) => seller._id);
 
-    // For each seller, compute their total delivered order earnings that haven't been paid out
-    const sellerData = await Promise.all(
-      sellers.map(async (seller: any) => {
-        // Sum of delivered orders containing items from this seller
-        const ordersAgg = await Order.aggregate([
+    const revenues = sellerIds.length > 0
+      ? await Order.aggregate([
           {
             $match: {
               connectedHub: hub._id,
-              status: "delivered",
+              status: { $in: ["delivered", "completed"] },
             },
           },
           { $unwind: "$items" },
           {
             $match: {
-              "items.seller": seller._id,
+              "items.seller": { $in: sellerIds },
             },
           },
           {
             $group: {
-              _id: null,
-              totalRevenue: {
-                $sum: { $multiply: ["$items.price", "$items.quantity"] },
+              _id: "$items.seller",
+              totalGross: { $sum: { $multiply: ["$items.price", "$items.quantity"] } },
+              unsettledGross: {
+                $sum: {
+                  $cond: [
+                    { $eq: [{ $ifNull: ["$items.settlementId", null] }, null] },
+                    { $multiply: ["$items.price", "$items.quantity"] },
+                    0,
+                  ],
+                },
               },
             },
           },
-        ]);
-
-        const grossEarnings = ordersAgg[0]?.totalRevenue || 0;
-        const totalPaid = seller.payoutHistory?.reduce(
-          (sum: number, p: any) => sum + (p.amount || 0),
-          0
-        ) || 0;
-        const pendingEarnings = Math.max(0, grossEarnings - totalPaid);
-        const taxAmount = parseFloat((pendingEarnings * 0.04).toFixed(2));
-        const netPayable = parseFloat((pendingEarnings - taxAmount).toFixed(2));
-
-        return {
-          _id: seller._id,
-          name: seller.name,
-          mobile: seller.mobile || "",
-          grossEarnings: parseFloat(grossEarnings.toFixed(2)),
-          totalPaid,
-          pendingEarnings: parseFloat(pendingEarnings.toFixed(2)),
-          taxAmount,
-          netPayable,
-        };
-      })
+        ])
+      : [];
+    const revenueBySeller = new Map(
+      revenues.map((row) => [row._id.toString(), {
+        totalGross: Number(row.totalGross) || 0,
+        unsettledGross: Number(row.unsettledGross) || 0,
+      }]),
     );
 
+    const consumedLegacyOffsets = sellerIds.length > 0
+      ? await Settlement.aggregate([
+          { $match: { hub: hub._id, seller: { $in: sellerIds }, status: "completed" } },
+          { $group: { _id: "$seller", amount: { $sum: "$legacyPaidOffset" } } },
+        ])
+      : [];
+    const consumedLegacyBySeller = new Map(
+      consumedLegacyOffsets.map((row) => [row._id.toString(), Number(row.amount) || 0]),
+    );
+
+    const pendingSettlements = await Settlement.find({
+      hub: hub._id,
+      seller: { $in: sellerIds },
+      status: "pending",
+      codeExpiresAt: { $gt: new Date() },
+    })
+      .select("seller codeExpiresAt")
+      .lean();
+    const pendingBySeller = new Map(
+      pendingSettlements.map((settlement) => [settlement.seller.toString(), settlement.codeExpiresAt]),
+    );
+
+    const sellerData = sellers.map((seller) => {
+      const revenue = revenueBySeller.get(seller._id.toString()) ?? {
+        totalGross: 0,
+        unsettledGross: 0,
+      };
+      const legacyPaid = Math.max(
+        0,
+        calculateLegacyPaid(seller.payoutHistory as any[]) -
+          (consumedLegacyBySeller.get(seller._id.toString()) ?? 0),
+      );
+      const { grossAmount, taxAmount, netAmount } = calculateSettlementAmounts(
+        revenue.unsettledGross,
+        legacyPaid,
+      );
+      const totalPaid = roundSettlementMoney(
+        (seller.payoutHistory ?? []).reduce(
+          (total: number, payout: any) => total + (Number(payout.amount) || 0),
+          0,
+        ),
+      );
+
+      return {
+        _id: seller._id,
+        name: seller.name,
+        mobile: seller.mobile || "",
+        grossEarnings: roundSettlementMoney(revenue.totalGross),
+        totalPaid,
+        pendingEarnings: grossAmount,
+        taxAmount,
+        netPayable: netAmount,
+        settlementPending: pendingBySeller.has(seller._id.toString()),
+        pendingExpiresAt: pendingBySeller.get(seller._id.toString()) ?? null,
+      };
+    });
+
     return NextResponse.json({ success: true, sellers: sellerData });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Settlement GET error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: "Could not load settlements" }, { status: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    await connectDb();
     const session = await auth();
-    if (session?.user?.role !== "hub") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
+    if (session?.user?.role !== "hub" || !session.user.id) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { sellerId, amount, netPayable, taxAmount, code } = await req.json();
-
-    if (!sellerId || !amount || !code) {
-      return NextResponse.json({ error: "Invalid data or missing OTP code" }, { status: 400 });
+    const { sellerId, code } = await req.json().catch(() => ({}));
+    if (
+      typeof sellerId !== "string" ||
+      !mongoose.isValidObjectId(sellerId) ||
+      typeof code !== "string" ||
+      !/^\d{6}$/.test(code)
+    ) {
+      return NextResponse.json({ error: "Invalid settlement verification" }, { status: 400 });
+    }
+    const settlementSecret = process.env.SETTLEMENT_OTP_SECRET;
+    if (!settlementSecret || settlementSecret.length < 32) {
+      return NextResponse.json({ error: "Settlement verification is not configured" }, { status: 503 });
     }
 
-    const hub = await Hub.findOne({ managerId: session.user.id }).lean() as any;
-    if (!hub) return NextResponse.json({ error: "Hub not found" }, { status: 404 });
+    await connectDb();
+    const hub = await Hub.findOne({ managerId: session.user.id, isActive: true }).lean();
+    if (!hub) return NextResponse.json({ error: "Active hub not found" }, { status: 404 });
 
-    // Verify seller is connected to this hub
-    const seller = await User.findOne({ _id: sellerId, connectedHub: hub._id, role: "seller" });
-    if (!seller) return NextResponse.json({ error: "Seller not found or not linked to this hub" }, { status: 404 });
+    const seller = await User.findOne({
+      _id: sellerId,
+      connectedHub: hub._id,
+      role: "seller",
+      sellerStatus: "approved",
+      isBlocked: { $ne: true },
+    }).select("_id name");
+    if (!seller) return NextResponse.json({ error: "Seller not found" }, { status: 404 });
 
-    // Find the matching notification with the OTP code
-    const notification = await Notification.findOne({
-      recipient: seller._id,
-      type: "system",
-      relatedId: code
-    });
-
-    if (!notification) {
-      return NextResponse.json({ error: "Invalid OTP code. Please check again." }, { status: 400 });
+    const now = new Date();
+    const settlement = await Settlement.findOne({
+      hub: hub._id,
+      seller: seller._id,
+      status: "pending",
+    })
+      .select("+codeHash codeExpiresAt failedAttempts lockedUntil")
+      .sort({ createdAt: -1 });
+    if (!settlement) {
+      return NextResponse.json({ error: "No pending settlement" }, { status: 404 });
+    }
+    if (settlement.codeExpiresAt <= now) {
+      settlement.status = "expired";
+      await settlement.save();
+      return NextResponse.json({ error: "Settlement code expired" }, { status: 410 });
+    }
+    if (settlement.lockedUntil && settlement.lockedUntil > now) {
+      return NextResponse.json({ error: "Too many wrong codes. Try again later" }, { status: 429 });
     }
 
-    // Record payout in seller's history
-    seller.payoutHistory.push({
-      amount: netPayable || amount,
-      note: `Settlement by Hub (Code: ${code}). Gross: ₹${amount}. Tax (4%): ₹${taxAmount || 0}. Net: ₹${netPayable || amount}`,
-      adminId: session.user.id,
-    });
-    seller.walletBalance = (seller.walletBalance || 0) + (netPayable || amount);
-    seller.totalEarnings = (seller.totalEarnings || 0) + (netPayable || amount);
-    await seller.save();
+    const codeIsValid = verifySettlementCode(
+      settlement._id.toString(),
+      code,
+      settlement.codeHash,
+      settlementSecret,
+    );
+    if (!codeIsValid) {
+      const failed = await Settlement.findOneAndUpdate(
+        {
+          _id: settlement._id,
+          status: "pending",
+          failedAttempts: { $lt: MAX_CODE_ATTEMPTS },
+        },
+        { $inc: { failedAttempts: 1 } },
+        { new: true },
+      );
+      if (failed && failed.failedAttempts >= MAX_CODE_ATTEMPTS) {
+        await Settlement.updateOne(
+          { _id: failed._id, status: "pending" },
+          {
+            $set: {
+              failedAttempts: 0,
+              lockedUntil: new Date(now.getTime() + CODE_LOCK_MS),
+            },
+          },
+        );
+        return NextResponse.json({ error: "Too many wrong codes. Try again later" }, { status: 429 });
+      }
+      return NextResponse.json({ error: "Invalid settlement code" }, { status: 400 });
+    }
 
-    // Invalidate the code so it cannot be used again
-    notification.relatedId = code + "_used";
-    await notification.save();
+    const mongoSession = await mongoose.startSession();
+    let paidAmount = 0;
+    try {
+      await mongoSession.withTransaction(async () => {
+        const currentSettlement = await Settlement.findOne({
+          _id: settlement._id,
+          hub: hub._id,
+          seller: seller._id,
+          status: "pending",
+          codeExpiresAt: { $gt: new Date() },
+        })
+          .select("+codeHash lines grossAmount taxAmount netAmount lockedUntil")
+          .session(mongoSession);
+        if (!currentSettlement || (currentSettlement.lockedUntil && currentSettlement.lockedUntil > new Date())) {
+          throw new Error("SETTLEMENT_CHANGED");
+        }
+        if (!verifySettlementCode(
+          currentSettlement._id.toString(),
+          code,
+          currentSettlement.codeHash,
+          settlementSecret,
+        )) {
+          throw new Error("SETTLEMENT_CHANGED");
+        }
 
-    // Send confirmation notification to seller
-    await Notification.create({
-      recipient: seller._id,
-      sender: session.user.id,
-      type: "system",
-      message: `✅ Payment of ₹${netPayable || amount} has been successfully settled by the hub!`,
-    });
+        const orderIds = Array.from(
+          new Set(currentSettlement.lines.map((line: any) => line.order.toString())),
+        );
+        const orders = await Order.find({
+          _id: { $in: orderIds },
+          connectedHub: hub._id,
+          status: { $in: ["delivered", "completed"] },
+        }).session(mongoSession);
+        const ordersById = new Map(orders.map((order: any) => [order._id.toString(), order]));
+        let lineGross = 0;
+
+        for (const line of currentSettlement.lines as any[]) {
+          const order = ordersById.get(line.order.toString());
+          const item = order?.items.id(line.item);
+          if (
+            !order ||
+            !item ||
+            item.seller.toString() !== seller._id.toString() ||
+            item.settlementId
+          ) {
+            throw new Error("SETTLEMENT_LINES_CHANGED");
+          }
+          const currentGross = roundSettlementMoney(item.price * item.quantity);
+          if (Math.abs(currentGross - line.grossAmount) > 0.01) {
+            throw new Error("SETTLEMENT_LINES_CHANGED");
+          }
+          lineGross = roundSettlementMoney(lineGross + currentGross);
+          item.settlementId = currentSettlement._id;
+          item.settledAt = new Date();
+        }
+
+        if (lineGross + 0.01 < currentSettlement.grossAmount) {
+          throw new Error("SETTLEMENT_LINES_CHANGED");
+        }
+        for (const order of orders) await order.save({ session: mongoSession });
+
+        const sellerUpdate = await User.updateOne(
+          { _id: seller._id, connectedHub: hub._id, role: "seller" },
+          {
+            $inc: {
+              walletBalance: currentSettlement.netAmount,
+              totalEarnings: currentSettlement.netAmount,
+            },
+            $push: {
+              payoutHistory: {
+                amount: currentSettlement.netAmount,
+                note: `Hub settlement ${currentSettlement._id}. Gross ₹${currentSettlement.grossAmount}, tax ₹${currentSettlement.taxAmount}, net ₹${currentSettlement.netAmount}`,
+                adminId: session.user.id,
+                settlementId: currentSettlement._id,
+              },
+            },
+          },
+          { session: mongoSession },
+        );
+        if (sellerUpdate.modifiedCount !== 1) throw new Error("SELLER_CHANGED");
+
+        const completed = await Settlement.updateOne(
+          { _id: currentSettlement._id, status: "pending" },
+          {
+            $set: { status: "completed", completedAt: new Date(), failedAttempts: 0 },
+            $unset: { codeHash: 1, lockedUntil: 1 },
+          },
+          { session: mongoSession },
+        );
+        if (completed.modifiedCount !== 1) throw new Error("SETTLEMENT_CHANGED");
+
+        await Notification.create([{
+          recipient: seller._id,
+          sender: session.user.id,
+          type: "system",
+          message: `Payment of ₹${currentSettlement.netAmount} has been settled by the hub.`,
+          relatedId: currentSettlement._id.toString(),
+        }], { session: mongoSession });
+        paidAmount = currentSettlement.netAmount;
+      });
+    } finally {
+      await mongoSession.endSession();
+    }
 
     return NextResponse.json({
       success: true,
-      message: `Payment of ₹${netPayable || amount} settled for ${seller.name}.`,
+      amount: paidAmount,
+      message: `Payment of ₹${paidAmount} settled for ${seller.name}.`,
     });
-  } catch (error: any) {
-    console.error("Settlement Verify error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    if (error instanceof Error && [
+      "SETTLEMENT_CHANGED",
+      "SETTLEMENT_LINES_CHANGED",
+      "SELLER_CHANGED",
+    ].includes(error.message)) {
+      return NextResponse.json({ error: "Settlement changed; refresh and try again" }, { status: 409 });
+    }
+    console.error("Settlement verification error:", error);
+    return NextResponse.json({ error: "Could not complete settlement" }, { status: 500 });
   }
 }

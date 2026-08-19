@@ -23,6 +23,7 @@ export async function GET(
             _id: id, 
             user: session.user.id 
         })
+        .select("-items.settlementId -items.settledAt -deliveryOtpFailedAttempts -deliveryOtpLockedUntil")
         // 👇 CRITICAL: Populate location for live tracking
         .populate("assignedDeliveryBoy", "name mobile image location") 
         .populate("connectedHub", "name address location")
