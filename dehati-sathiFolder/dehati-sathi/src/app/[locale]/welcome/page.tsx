@@ -29,6 +29,12 @@ function WelcomePage() {
     const [step, setStep] = useState(1) 
     const [language, setLanguage] = useState<'en'|'hi'>('hi')
     const [mobile, setMobile] = useState('')
+    const [mobileOtp, setMobileOtp] = useState('')
+    const [mobileOtpSent, setMobileOtpSent] = useState(false)
+    const [mobileOtpSessionToken, setMobileOtpSessionToken] = useState('')
+    const [mobileOtpCooldown, setMobileOtpCooldown] = useState(0)
+    const [mobileOtpError, setMobileOtpError] = useState('')
+    const [devMobileOtp, setDevMobileOtp] = useState('')
     const [loading, setLoading] = useState(false)
     const [isPending, startTransition] = useTransition()
     const [isChangingLanguage, setIsChangingLanguage] = useState(false)
@@ -46,6 +52,15 @@ function WelcomePage() {
             return () => clearInterval(timer)
         }
     }, [step])
+
+    useEffect(() => {
+        if (mobileOtpCooldown <= 0) return
+        const timer = window.setTimeout(
+            () => setMobileOtpCooldown((value) => value - 1),
+            1000,
+        )
+        return () => window.clearTimeout(timer)
+    }, [mobileOtpCooldown])
 
 
     useEffect(() => {
@@ -81,6 +96,10 @@ function WelcomePage() {
         mobilePlaceholder: isHindi ? '10 अंक नंबर दर्ज करें' : 'Enter 10 digit number',
         referralPlaceholder: isHindi ? 'रेफरल कोड (वैकल्पिक)' : 'Referral Code (Optional)',
         verifyAndContinue: isHindi ? 'सत्यापित करें और जारी रखें' : 'Verify & Continue',
+        sendOtp: isHindi ? 'व्हाट्सऐप OTP भेजें' : 'Send WhatsApp OTP',
+        enterOtp: isHindi ? '6 अंकों का OTP दर्ज करें' : 'Enter 6 digit OTP',
+        changeMobile: isHindi ? 'नंबर बदलें' : 'Change number',
+        resendOtp: isHindi ? 'OTP फिर भेजें' : 'Resend OTP',
         pinLocation: isHindi ? 'स्थान तय करें' : 'Pin Location',
         searchVillage: isHindi ? 'गांव, शहर खोजें...' : 'Search village, city...',
         useCurrentLocation: isHindi ? 'वर्तमान स्थान उपयोग करें' : 'Use Current Location',
@@ -106,11 +125,78 @@ function WelcomePage() {
 
     const handleNext = () => setStep(prev => prev + 1)
     
-    const handleMobileNext = () => {
-        if (referralInput.trim()) {
-            axios.post('/api/user/referral', { referredByCode: referralInput.trim().toUpperCase() }).catch(() => {});
+    const errorFromResponse = (error: unknown, fallback: string) => {
+        if (axios.isAxiosError(error)) {
+            const message = error.response?.data?.message
+            if (typeof message === 'string' && message.trim()) return message
         }
-        handleNext();
+        return error instanceof Error ? error.message : fallback
+    }
+
+    const sendMobileOtp = async () => {
+        if (mobile.length !== 10) return
+        setLoading(true)
+        setMobileOtpError('')
+        try {
+            const response = await axios.post('/api/auth/otp/send', {
+                mobile,
+                purpose: 'onboarding',
+            })
+            setMobileOtpSent(true)
+            setMobileOtp('')
+            setDevMobileOtp(response.data.devOtp || '')
+            setMobileOtpCooldown(60)
+        } catch (error: unknown) {
+            setMobileOtpError(errorFromResponse(error, tr.somethingWrong))
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    const verifyMobileAndContinue = async () => {
+        if (!/^\d{6}$/.test(mobileOtp)) return
+        setLoading(true)
+        setMobileOtpError('')
+        try {
+            const response = await axios.post('/api/auth/otp/verify', {
+                mobile,
+                otp: mobileOtp,
+            })
+            const token = response.data.otpSessionToken
+            if (typeof token !== 'string') throw new Error('Mobile verification failed.')
+            setMobileOtpSessionToken(token)
+            if (referralInput.trim()) {
+                axios.post('/api/user/referral', {
+                    referredByCode: referralInput.trim().toUpperCase(),
+                }).catch(() => {})
+            }
+            setStep(4)
+        } catch (error: unknown) {
+            setMobileOtpError(errorFromResponse(error, tr.somethingWrong))
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    const handleMobileNext = () => {
+        if (mobileOtpSessionToken) {
+            setStep(4)
+            return
+        }
+        if (mobileOtpSent) {
+            void verifyMobileAndContinue()
+            return
+        }
+        void sendMobileOtp()
+    }
+
+    const resetMobileVerification = () => {
+        setMobileOtpSent(false)
+        setMobileOtp('')
+        setMobileOtpSessionToken('')
+        setMobileOtpError('')
+        setDevMobileOtp('')
+        setMobileOtpCooldown(0)
     }
     
     // 1. Forward Logic: Skip Mobile Step if it exists in session
@@ -232,6 +318,7 @@ function WelcomePage() {
             const res = await axios.post('/api/user/complete-profile', {
                 language,
                 mobile: mobile || session?.user?.mobile, 
+                otpSessionToken: mobileOtpSessionToken || undefined,
                 location: { lat: mapPos[0], lng: mapPos[1] },
                 address: fullAddress
             })
@@ -250,8 +337,16 @@ function WelcomePage() {
                 router.refresh()
                 router.push('/') 
             }
-        } catch (error) {
-            alert(tr.somethingWrong)
+        } catch (error: unknown) {
+            const code = axios.isAxiosError(error) ? error.response?.data?.code : undefined
+            if (
+                code === 'INVALID_MOBILE_VERIFICATION' ||
+                code === 'MOBILE_VERIFICATION_REQUIRED'
+            ) {
+                resetMobileVerification()
+                setStep(3)
+            }
+            alert(errorFromResponse(error, tr.somethingWrong))
         } finally {
             setLoading(false)
         }
@@ -367,9 +462,28 @@ function WelcomePage() {
                                     placeholder={tr.mobilePlaceholder}
                                     className="w-full pl-14 pr-4 py-4 rounded-xl border-2 border-gray-200 text-lg font-bold text-gray-800 focus:border-green-500 focus:ring-4 focus:ring-green-50 outline-none transition-all placeholder:font-normal" 
                                     value={mobile} 
-                                    onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))} 
+                                    disabled={mobileOtpSent}
+                                    onChange={(e) => {
+                                        setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))
+                                        resetMobileVerification()
+                                    }}
                                 />
                             </div>
+
+                            {mobileOtpSent && (
+                                <div className="relative mb-4 w-full max-w-xs">
+                                    <input
+                                        inputMode="numeric"
+                                        maxLength={6}
+                                        placeholder={tr.enterOtp}
+                                        className="w-full px-4 py-4 rounded-xl border-2 border-gray-200 text-center tracking-[0.35em] text-lg font-bold text-gray-800 focus:border-green-500 focus:ring-4 focus:ring-green-50 outline-none transition-all"
+                                        value={mobileOtp}
+                                        onChange={(e) => setMobileOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                        autoFocus
+                                    />
+                                    {devMobileOtp && <p className="mt-2 text-xs text-green-700">Dev OTP: {devMobileOtp}</p>}
+                                </div>
+                            )}
 
                             <div className="relative mb-8 w-full max-w-xs">
                                 <input 
@@ -379,17 +493,51 @@ function WelcomePage() {
                                     value={referralInput} 
                                     onChange={(e) => setReferralInput(e.target.value.toUpperCase())} 
                                     maxLength={6}
+                                    disabled={mobileOtpSent}
                                 />
                             </div>
+
+                            {mobileOtpError && (
+                                <p className="mb-4 w-full max-w-xs rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+                                    {mobileOtpError}
+                                </p>
+                            )}
 
                             <motion.button 
                                 whileTap={{ scale: 0.98 }}
                                 onClick={handleMobileNext} 
-                                disabled={mobile.length < 10} 
+                                disabled={
+                                    loading ||
+                                    mobile.length < 10 ||
+                                    (mobileOtpSent && mobileOtp.length !== 6)
+                                }
                                 className='bg-green-600 hover:bg-green-700 disabled:bg-gray-300 disabled:text-gray-400 text-white px-10 py-3 rounded-full font-bold shadow-lg shadow-green-200 transition-all flex items-center gap-2'
                             >
-                                {tr.verifyAndContinue} <ArrowRight size={18}/>
+                                {loading
+                                    ? <Loader2 className="animate-spin" size={18}/>
+                                    : mobileOtpSent
+                                        ? tr.verifyAndContinue
+                                        : tr.sendOtp}
+                                {!loading && <ArrowRight size={18}/>}
                             </motion.button>
+
+                            {mobileOtpSent && (
+                                <div className="mt-5 flex items-center gap-5 text-sm font-semibold">
+                                    <button type="button" onClick={resetMobileVerification} className="text-gray-600 hover:underline">
+                                        {tr.changeMobile}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={mobileOtpCooldown > 0 || loading}
+                                        onClick={() => void sendMobileOtp()}
+                                        className="text-green-700 hover:underline disabled:text-gray-400 disabled:no-underline"
+                                    >
+                                        {mobileOtpCooldown > 0
+                                            ? `${tr.resendOtp} (${mobileOtpCooldown}s)`
+                                            : tr.resendOtp}
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </motion.div>
                 )}
