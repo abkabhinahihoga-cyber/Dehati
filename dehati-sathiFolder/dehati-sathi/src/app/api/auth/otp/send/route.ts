@@ -14,6 +14,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ message: "Mobile number is required." }, { status: 400 });
     }
 
+    if (!["login", "register", "forgot"].includes(purpose)) {
+      return NextResponse.json({ message: "Invalid OTP purpose." }, { status: 400 });
+    }
+
     // Validate & normalise
     const phone = normalizeIndianMobile(mobile);
     const ip =
@@ -55,9 +59,9 @@ export async function POST(req: NextRequest) {
       message: "OTP sent on WhatsApp.",
       ...result,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     return NextResponse.json(
-      { message: error.message || "Failed to send OTP." },
+      { message: error instanceof Error ? error.message : "Failed to send OTP." },
       { status: 400 }
     );
   }

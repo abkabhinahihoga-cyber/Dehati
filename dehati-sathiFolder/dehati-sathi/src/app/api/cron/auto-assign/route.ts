@@ -4,12 +4,18 @@ import Order from "@/app/models/order.model";
 import User from "@/app/models/user.model";
 import mongoose from "mongoose";
 import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import emitEventHandler from "@/lib/emitEventHandler"; // Import the helper
+import { isValidCronAuthorization } from "@/lib/cron-auth";
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
     try {
+        if (!isValidCronAuthorization(req.headers.get("authorization"))) {
+            return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+        }
+
         await connectDb();
 
         // 1. Get Current Time (IST)
@@ -91,8 +97,8 @@ export async function GET() {
             logs
         });
 
-    } catch (error: any) {
+    } catch (error: unknown) {
         console.error("Cron Error:", error);
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: "Internal server error" }, { status: 500 });
     }
 }

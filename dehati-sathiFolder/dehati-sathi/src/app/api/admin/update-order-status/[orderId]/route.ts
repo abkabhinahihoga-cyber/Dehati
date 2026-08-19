@@ -3,9 +3,18 @@ import DeliveryAssignment from "@/app/models/deliveryAssignment.model";
 import Order from "@/app/models/order.model";
 import User from "@/app/models/user.model";
 import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/auth";
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ orderId: string }> }) {
     try {
+        const session = await auth();
+        if (!session?.user?.id) {
+            return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+        }
+        if (session.user.role !== "admin") {
+            return NextResponse.json({ message: "Forbidden" }, { status: 403 });
+        }
+
         await connectDb();
         const { orderId } = await params; // Next.js 15 params are async
         const { status } = await req.json();
@@ -20,7 +29,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ord
         }
 
         order.status = status;
-        let DeliveryBoysPayload: any = [];
+        let deliveryBoysPayload: Array<{
+            id: unknown;
+            name: string;
+            mobile: string;
+            latitude: number;
+            longitude: number;
+        }> = [];
 
         // Logic for finding delivery boys
         if (status === "out for delivery" && !order.assignment) {
@@ -76,10 +91,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ord
             // FIXED: Syntax error (was a comma)
             order.assignment = deliveryAssignment._id;
             
-            DeliveryBoysPayload = availableDeliveryBoys.map(b => ({
+            deliveryBoysPayload = availableDeliveryBoys.map(b => ({
                 id: b._id,
                 name: b.name,
-                mobile: b.mobile,
+                mobile: b.mobile ?? "",
                 // Accessing coordinates from the fixed User model
                 latitude: b.location.coordinates[1], 
                 longitude: b.location.coordinates[0]
@@ -93,13 +108,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ord
 
         return NextResponse.json({
             assignment: order.assignment?._id,
-            availableBoys: DeliveryBoysPayload
+            availableBoys: deliveryBoysPayload
         }, { status: 200 });
 
     } catch (error) {
         console.error("Update Status Error:", error);
         return NextResponse.json({
-            message: `update status error ${error}`
+            message: "Internal server error"
         }, { status: 500 });
     }
 }
