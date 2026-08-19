@@ -120,3 +120,16 @@ test("pre-existing Supabase identity collisions are blockers", () => {
   assert.equal(report.safeToBackfill, false);
   assert.equal(report.blockers.supabaseUserConflicts, 1);
 });
+
+test("hub manager role mismatches block privilege creation", () => {
+  const fixture = validFixture();
+  fixture.mongoUsers[0] = {
+    ...(fixture.mongoUsers[0] as Record<string, unknown>),
+    role: "user",
+  };
+
+  const report = analyzeIdentityHubPreflight(fixture);
+
+  assert.equal(report.safeToBackfill, false);
+  assert.equal(report.blockers.hubManagerRoleMismatches, 1);
+});

@@ -12,6 +12,7 @@
     "test": "node --test --experimental-strip-types tests/*.test.ts",
     "db:settings:migrate": "node --env-file=.env.local --experimental-strip-types scripts/migrate-platform-settings.ts",
     "db:identity:preflight": "node --env-file=.env.local --experimental-strip-types scripts/preflight-identity-hubs.ts",
+    "db:identity:migrate": "node --env-file=.env.local --experimental-strip-types scripts/migrate-identity-hubs.ts",
     "dev:configure-realtime": "node scripts/configure-local-realtime.mjs"
   },
   "dependencies": {

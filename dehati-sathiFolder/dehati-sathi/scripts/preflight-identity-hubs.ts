@@ -109,7 +109,7 @@ async function main(): Promise<void> {
     readAllRows(
       configuration,
       "app_users",
-      "legacy_mongo_id,mobile,email,role,status",
+      "legacy_mongo_id,auth_subject,mobile,email,role,status",
     ),
     readAllRows(
       configuration,

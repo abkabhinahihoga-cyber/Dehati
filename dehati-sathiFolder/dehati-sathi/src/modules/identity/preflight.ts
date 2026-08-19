@@ -24,11 +24,11 @@ export type IdentityHubPreflightReport = {
 const OBJECT_ID_PATTERN = /^[a-f\d]{24}$/;
 const VALID_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function isRecord(value: unknown): value is UnknownRecord {
+export function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function stringValue(value: unknown): string | null {
+export function stringValue(value: unknown): string | null {
   if (typeof value === "string") return value.trim() || null;
   if (
     isRecord(value) &&
@@ -41,12 +41,12 @@ function stringValue(value: unknown): string | null {
   return null;
 }
 
-function objectId(value: unknown): string | null {
+export function objectId(value: unknown): string | null {
   const candidate = stringValue(value)?.toLowerCase();
   return candidate && OBJECT_ID_PATTERN.test(candidate) ? candidate : null;
 }
 
-function normalizedMobile(value: unknown): string | null {
+export function normalizedMobile(value: unknown): string | null {
   if (value === undefined || value === null || value === "") return null;
   const digits = String(value).replace(/\D/g, "").replace(/^0+/, "");
   const mobile = digits.startsWith("91") && digits.length === 12
@@ -55,7 +55,7 @@ function normalizedMobile(value: unknown): string | null {
   return /^[6-9]\d{9}$/.test(mobile) ? mobile : "invalid";
 }
 
-function normalizedEmail(value: unknown): string | null {
+export function normalizedEmail(value: unknown): string | null {
   if (value === undefined || value === null || value === "") return null;
   const email = String(value).trim().toLowerCase();
   return VALID_EMAIL_PATTERN.test(email) ? email : "invalid";
@@ -79,7 +79,7 @@ function coordinates(value: unknown): [number, number] | null {
   return [lng, lat];
 }
 
-function recordCoordinates(value: unknown): [number, number] | null {
+export function recordCoordinates(value: unknown): [number, number] | null {
   return isRecord(value) ? coordinates(value.coordinates) : null;
 }
 
@@ -143,12 +143,15 @@ export function analyzeIdentityHubPreflight(input: {
   );
   const supabaseMobileOwners = new Map<string, string | null>();
   const supabaseEmailOwners = new Map<string, string | null>();
+  const supabaseAuthSubjectOwners = new Map<string, string | null>();
   for (const user of supabaseUsers) {
     const legacyId = objectId(user.legacy_mongo_id);
     const mobile = normalizedMobile(user.mobile);
     const email = normalizedEmail(user.email);
+    const authSubject = stringValue(user.auth_subject);
     if (mobile && mobile !== "invalid") supabaseMobileOwners.set(mobile, legacyId);
     if (email && email !== "invalid") supabaseEmailOwners.set(email, legacyId);
+    if (authSubject) supabaseAuthSubjectOwners.set(authSubject, legacyId);
   }
 
   let orphanHubLinks = 0;
@@ -184,11 +187,15 @@ export function analyzeIdentityHubPreflight(input: {
     const mobile = normalizedMobile(user.mobile);
     const email = normalizedEmail(user.email);
     const role = mapLegacyRole(user.role);
+    const status = user.isBlocked === true ? "blocked" : "active";
     if (existing) {
       if (
         normalizedMobile(existing.mobile) !== mobile ||
         normalizedEmail(existing.email) !== email ||
-        existing.role !== role
+        existing.role !== role ||
+        existing.status !== status ||
+        (stringValue(existing.auth_subject) !== null &&
+          stringValue(existing.auth_subject) !== legacyId)
       ) {
         supabaseUserConflicts += 1;
       }
@@ -209,6 +216,12 @@ export function analyzeIdentityHubPreflight(input: {
     ) {
       supabaseUserConflicts += 1;
     }
+    if (
+      supabaseAuthSubjectOwners.has(legacyId) &&
+      supabaseAuthSubjectOwners.get(legacyId) !== legacyId
+    ) {
+      supabaseUserConflicts += 1;
+    }
   }
 
   let invalidHubLocations = 0;
@@ -216,6 +229,8 @@ export function analyzeIdentityHubPreflight(input: {
   let hubsMissingManagers = 0;
   let orphanHubManagers = 0;
   let hubManagerRoleMismatches = 0;
+  let blockedActiveHubManagers = 0;
+  let hubManagerLinkMismatches = 0;
   let invalidCoverageRadii = 0;
   let supabaseHubConflicts = 0;
   const managerCounts = new Map<string, number>();
@@ -243,14 +258,28 @@ export function analyzeIdentityHubPreflight(input: {
       managerCounts.set(managerId, (managerCounts.get(managerId) || 0) + 1);
       const manager = usersById.get(managerId);
       if (!manager) orphanHubManagers += 1;
-      else if (manager.role !== "hub" && manager.role !== "admin") {
-        hubManagerRoleMismatches += 1;
+      else {
+        if (manager.role !== "hub" && manager.role !== "admin") {
+          hubManagerRoleMismatches += 1;
+        }
+        if (hub.isActive !== false && manager.isBlocked === true) {
+          blockedActiveHubManagers += 1;
+        }
+        const managerHubId = objectId(manager.connectedHub);
+        if (managerHubId && managerHubId !== legacyId) {
+          hubManagerLinkMismatches += 1;
+        }
       }
     }
 
     if (legacyId) {
       const existing = supabaseHubsByLegacyId.get(legacyId);
-      if (existing && (existing.name !== hub.name || existing.status !== (hub.isActive === false ? "blocked" : "active"))) {
+      const coverageRadiusM = typeof radius === "number" ? Math.round(radius * 1_000) : null;
+      if (existing && (
+        existing.name !== hub.name ||
+        existing.status !== (hub.isActive === false ? "blocked" : "active") ||
+        existing.coverage_radius_m !== coverageRadiusM
+      )) {
         supabaseHubConflicts += 1;
       }
     }
@@ -260,6 +289,9 @@ export function analyzeIdentityHubPreflight(input: {
     invalidUserIds: mongoUsers.length - userIds.size,
     invalidHubIds: mongoHubs.length - hubsById.size,
     usersMissingNames: mongoUsers.filter((user) => !stringValue(user.name)).length,
+    usersWithOversizedNames: mongoUsers.filter(
+      (user) => (stringValue(user.name)?.length || 0) > 120,
+    ).length,
     usersMissingIdentity: mongoUsers.filter(
       (user) => !normalizedMobile(user.mobile) && !normalizedEmail(user.email),
     ).length,
@@ -270,9 +302,19 @@ export function analyzeIdentityHubPreflight(input: {
     invalidRoles: mongoUsers.filter((user) => !mapLegacyRole(user.role)).length,
     orphanHubLinks,
     invalidHubLocations,
+    hubsMissingNames: mongoHubs.filter((hub) => !stringValue(hub.name)).length,
+    hubsWithOversizedNames: mongoHubs.filter(
+      (hub) => (stringValue(hub.name)?.length || 0) > 160,
+    ).length,
     hubsMissingAddresses,
     hubsMissingManagers,
     orphanHubManagers,
+    hubManagerRoleMismatches,
+    blockedActiveHubManagers,
+    hubManagerLinkMismatches,
+    managersAssignedToMultipleHubs: [...managerCounts.values()].filter(
+      (count) => count > 1,
+    ).length,
     invalidCoverageRadii,
     supabaseUserConflicts,
     supabaseHubConflicts,
@@ -282,8 +324,6 @@ export function analyzeIdentityHubPreflight(input: {
     placeholderUserLocations,
     incompleteEmailOnlyUsers,
     inactiveHubLinks,
-    hubManagerRoleMismatches,
-    managersAssignedToMultipleHubs: [...managerCounts.values()].filter((count) => count > 1).length,
     usersAlreadyBackfilled: supabaseUsersByLegacyId.size,
     hubsAlreadyBackfilled: supabaseHubsByLegacyId.size,
   };

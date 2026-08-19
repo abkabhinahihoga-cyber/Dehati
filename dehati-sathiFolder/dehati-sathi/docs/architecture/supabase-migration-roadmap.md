@@ -43,6 +43,22 @@ Platform fee and coverage settings are deliberately first because they are small
   normalized email/mobile collisions, invalid roles, orphaned hub links,
   unusable hub coordinates, missing managers, and conflicts with rows already
   present in Supabase. It reports counts only and never prints personal data.
+- Preview the exact row counts before writing anything:
+
+  ```bash
+  npm run db:identity:migrate
+  ```
+
+- After reviewing the preview, apply the idempotent backfill and require its
+  post-write verification to report zero mismatches:
+
+  ```bash
+  npm run db:identity:migrate -- --apply
+  ```
+
+- Placeholder `[0,0]` user coordinates become `NULL`. Current Auth.js subjects
+  remain mapped to their Mongo IDs, and incomplete email-only accounts remain
+  separate until they pass an explicit account-linking flow.
 - Backfill users with UUIDs and `legacy_mongo_id` mappings.
 - Preserve Auth.js subject mapping; do not force-log-out villagers during migration.
 - Backfill hubs and memberships.
