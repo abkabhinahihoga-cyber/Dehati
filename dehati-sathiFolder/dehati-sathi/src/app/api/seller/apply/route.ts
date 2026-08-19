@@ -2,7 +2,7 @@ import { auth } from "@/auth";
 import connectDb from "@/lib/db";
 import User from "@/app/models/user.model";
 import Hub from "@/app/models/hub.model";
-import Settings from "@/app/models/settings.model";
+import { getPlatformSettings } from "@/modules/platform/settings/service";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
@@ -20,6 +20,7 @@ export async function POST(req: NextRequest) {
         }
 
         await connectDb();
+        const settings = await getPlatformSettings();
 
         // 1. Fetch User to get their Location
         const user = await User.findById(session.user.id);
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
         let hubName = "Connected Hub";
 
         if (!hubId) {
-            // 2. Find Nearest Hub (within 3.5km)
+            // 2. Find the nearest hub inside the configured service radius.
             const nearbyHub = await Hub.findOne({
                 location: {
                     $near: {
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
                             type: "Point", 
                             coordinates: user.location.coordinates // [lng, lat]
                         },
-                        $maxDistance: 3500 // 3.5 KM Limit
+                        $maxDistance: settings.hubCoverageRadiusKm * 1000
                     }
                 }
             });
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
             if (!nearbyHub) {
                 return NextResponse.json({ 
                     success: false, 
-                    message: "Service Unavailable: No Dehati Hub found within 3.5km of your location." 
+                    message: `Service Unavailable: No Dehati Hub found within ${settings.hubCoverageRadiusKm}km of your location.`
                 }, { status: 400 });
             }
             
@@ -57,8 +58,7 @@ export async function POST(req: NextRequest) {
         }
 
         // Check auto-approve setting
-        const settings = await Settings.findOne();
-        const autoApprove = settings?.autoApproveSellers === true;
+        const autoApprove = settings.autoApproveSellers;
 
         // 4. Update user with seller application
         const updatedUser = await User.findByIdAndUpdate(

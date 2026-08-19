@@ -1,36 +1,55 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Dehati Sathi
 
-## Getting Started
+Dehati Sathi is a Hindi-first rural platform with four connected shells:
 
-First, run the development server:
+- Bazaar for farmer and household buying, selling, hubs, and delivery
+- Study Zone for books and learning content
+- Jobs for local work, quality review, and earnings
+- Bachat for partner offers and tracked cashback
+
+The product is intentionally one platform with shared identity, hubs, ledger, notifications, and trust controls. Its target architecture is a modular monolith, not four duplicated apps and not premature microservices.
+
+## Stack
+
+- Next.js App Router, React, and strict TypeScript
+- Auth.js with the current verified WhatsApp OTP journey
+- Supabase PostgreSQL, PostGIS, and versioned SQL migrations as the target system of record
+- MongoDB as a temporary compatibility store during per-module migration
+- Redis for rate limits, cache, and asynchronous coordination
+- authenticated Socket.IO during the realtime transition
+- Cloudinary for transformed media
+
+Read the [target architecture](docs/architecture/ADR-001-target-platform.md) and [migration roadmap](docs/architecture/supabase-migration-roadmap.md) before changing persistence code.
+
+## Local development
+
+Copy `.env.example` to `.env.local`, fill only the services needed locally, then run:
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The Socket.IO service lives in the sibling `../socketServer` directory and has separate shared-secret requirements documented in `.env.example`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Quality gates
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm test
+npm run typecheck
+npm run socket:check
+npm run build
+```
 
-## Learn More
+## Database migration rule
 
-To learn more about Next.js, take a look at the following resources:
+Do not replace Mongoose calls route by route or enable blind dual writes. Add a repository boundary, backfill into PostgreSQL, reconcile staging reads and financial totals, switch one module behind a feature flag, observe it, and only then remove the MongoDB implementation.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The first supported slice is platform settings:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```text
+DATA_SETTINGS_PROVIDER=mongodb   # safe default
+DATA_SETTINGS_PROVIDER=supabase  # after migrations and backfill
+```
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Supabase service-role and database credentials are server secrets. They must never use a `NEXT_PUBLIC_` prefix.
