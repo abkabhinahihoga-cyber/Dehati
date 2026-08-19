@@ -1,22 +1,27 @@
 import mongoose from "mongoose";
 
-const MONGODB_URL = process.env.MONGODB_URL;
+type MongooseCache = {
+  conn: typeof mongoose | null;
+  promise: Promise<typeof mongoose> | null;
+};
 
-if (!MONGODB_URL) {
-  throw new Error("Please define the MONGODB_URL environment variable");
-}
+const globalForMongoose = globalThis as typeof globalThis & {
+  mongooseCache?: MongooseCache;
+};
 
 /**
  * Global is used here to maintain a cached connection across hot reloads
  * in development. This prevents connections from growing exponentially.
  */
-let cached = (global as any).mongoose;
-
-if (!cached) {
-  cached = (global as any).mongoose = { conn: null, promise: null };
-}
+const cached = globalForMongoose.mongooseCache ?? { conn: null, promise: null };
+globalForMongoose.mongooseCache = cached;
 
 async function connectDb() {
+  const mongodbUrl = process.env.MONGODB_URL;
+  if (!mongodbUrl) {
+    throw new Error("Please define the MONGODB_URL environment variable");
+  }
+
   if (cached.conn) {
     return cached.conn;
   }
@@ -27,8 +32,8 @@ async function connectDb() {
       family: 4, // Force IPv4 to fix querySrv ENOTFOUND errors on some Windows/ISPs
     };
 
-    cached.promise = mongoose.connect(MONGODB_URL!, opts).then((mongoose) => {
-      return mongoose;
+    cached.promise = mongoose.connect(mongodbUrl, opts).then((connection) => {
+      return connection;
     });
   }
 

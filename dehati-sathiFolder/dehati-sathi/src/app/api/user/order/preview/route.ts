@@ -1,9 +1,9 @@
 import connectDb from "@/lib/db";
 import Grocery from "@/app/models/grocery.model";
 import Hub from "@/app/models/hub.model";
-import Settings from "@/app/models/settings.model";
 import User from "@/app/models/user.model";
 import { NextRequest, NextResponse } from "next/server";
+import { getOrderFeeSettings } from "@/lib/order-settings";
 
 function getDistanceFromLatLonInKm(lat1: number, lon1: number, lat2: number, lon2: number) {
     const R = 6371; 
@@ -40,22 +40,7 @@ export async function POST(req: NextRequest) {
             });
         }
 
-        let settings = await Settings.findOne();
-        if (!settings) {
-            settings = {
-                platformFeeTiers: [
-                    { minAmount: 0, maxAmount: 50, fee: 8 },
-                    { minAmount: 50, maxAmount: 100, fee: 6 },
-                    { minAmount: 100, maxAmount: 300, fee: 5 },
-                    { minAmount: 300, maxAmount: 500, fee: 8 },
-                    { minAmount: 500, maxAmount: 999999, fee: 10 },
-                ],
-                gstPercentage: 5,
-                baseDeliveryFee: 5,
-                deliveryFeePerKm: 2,
-                hubCoverageRadiusKm: 3.5
-            };
-        }
+        const settings = await getOrderFeeSettings();
 
         let backendSubTotal = 0;
         let sellerSubTotal = 0;

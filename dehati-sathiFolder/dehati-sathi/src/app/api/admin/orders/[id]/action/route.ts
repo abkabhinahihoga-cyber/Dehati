@@ -15,7 +15,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const { id: orderId } = await params;
         await connectDb();
 
-        const order = await Order.findById(orderId).populate('sellerId');
+        const order = await Order.findById(orderId);
         if (!order) return NextResponse.json({ message: "Order not found" }, { status: 404 });
 
         if (action === 'resolve_dispute') {
@@ -25,11 +25,26 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
             if (favor === 'seller') {
                 // Reverse penalty
-                const seller = await User.findById(order.sellerId);
+                const sellerIds = Array.from(new Set(
+                    order.items
+                        .map((item: { seller?: { toString(): string } }) => item.seller?.toString())
+                        .filter((sellerId: string | undefined): sellerId is string => Boolean(sellerId)),
+                ));
+                if (sellerIds.length !== 1) {
+                    return NextResponse.json(
+                        { message: "Legacy dispute resolution requires an order with exactly one seller." },
+                        { status: 409 },
+                    );
+                }
+
+                const seller = await User.findById(sellerIds[0]);
                 if (seller) {
-                    seller.penaltyAmount = Math.max(0, seller.penaltyAmount - 20);
-                    seller.disputeCases = Math.max(0, seller.disputeCases - 1);
-                    await seller.save();
+                    await User.findByIdAndUpdate(seller._id, {
+                        $set: {
+                            "sellerDetails.penaltyBalance": Math.max(0, (seller.sellerDetails?.penaltyBalance ?? 0) - 20),
+                            "sellerDetails.disputeCases": Math.max(0, (seller.sellerDetails?.disputeCases ?? 0) - 1),
+                        },
+                    });
                 }
                 
                 // Allow seller to fix it or cancel it

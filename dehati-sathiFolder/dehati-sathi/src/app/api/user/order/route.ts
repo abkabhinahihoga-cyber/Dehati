@@ -3,8 +3,8 @@ import Order from "@/app/models/order.model";
 import Grocery from "@/app/models/grocery.model";
 import User from "@/app/models/user.model";
 import Hub from "@/app/models/hub.model";
-import Settings from "@/app/models/settings.model";
 import { createNotification } from "@/lib/notify";
+import { getOrderFeeSettings } from "@/lib/order-settings";
 import { auth } from "@/auth";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -75,22 +75,7 @@ export async function POST(req: NextRequest) {
         }
 
         // --- FETCH SETTINGS ---
-        let settings = await Settings.findOne();
-        if (!settings) {
-            settings = {
-                platformFeeTiers: [
-                    { minAmount: 0, maxAmount: 50, fee: 8 },
-                    { minAmount: 50, maxAmount: 100, fee: 6 },
-                    { minAmount: 100, maxAmount: 300, fee: 5 },
-                    { minAmount: 300, maxAmount: 500, fee: 8 },
-                    { minAmount: 500, maxAmount: 999999, fee: 10 },
-                ],
-                gstPercentage: 5,
-                baseDeliveryFee: 5,
-                deliveryFeePerKm: 2,
-                hubCoverageRadiusKm: 3.5
-            };
-        }
+        const settings = await getOrderFeeSettings();
 
         // --- CALCULATE FEES SECURELY ON BACKEND ---
         let backendSubTotal = 0;

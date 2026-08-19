@@ -94,10 +94,6 @@ export default function WorkMarketplace() {
         fetchJobs();
     }, [category]);
 
-    const toggleFilter = (key: string) => {
-        setActiveFilters(prev => prev.includes(key) ? prev.filter(f => f !== key) : [...prev, key]);
-    };
-
     const filteredJobs = useMemo(() => {
         return jobs.filter((j: any) => {
             const query = search.toLowerCase();

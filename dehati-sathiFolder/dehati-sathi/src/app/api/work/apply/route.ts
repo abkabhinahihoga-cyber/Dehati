@@ -51,7 +51,7 @@ export async function POST(request: Request) {
             'workerProfile.isWorker': true,
             ...(aadhaarUrl && { 'workerProfile.aadhaarUrl': aadhaarUrl }),
             $addToSet: {
-                'workerProfile.skills': data.occupation || 'General Work'
+                'workerProfile.skills': 'General Work'
             }
         });
 

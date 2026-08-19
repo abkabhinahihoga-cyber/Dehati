@@ -19,6 +19,13 @@ test("debug API routes are not deployable", () => {
   assert.deepEqual(routeFiles(path.join(apiRoot, "debug")), []);
 });
 
+test("the debug seller-promotion page is not deployable", () => {
+  assert.equal(
+    existsSync(path.join(process.cwd(), "src", "app", "[locale]", "debug", "page.tsx")),
+    false,
+  );
+});
+
 test("every admin API route performs an authentication check", () => {
   const unguarded = routeFiles(path.join(apiRoot, "admin")).filter((file) => {
     return !readFileSync(file, "utf8").includes("auth(");

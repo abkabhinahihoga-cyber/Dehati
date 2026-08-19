@@ -72,7 +72,7 @@ export default function ApplyJob({ params }: { params: Promise<{ locale: string;
                         : 'Your application has been sent to the admin. You will be notified upon approval.'}
                 </p>
                 <button 
-                    onClick={() => router.push(`/${params.locale}/worker/dashboard`)}
+                    onClick={() => router.push(`/${resolvedParams.locale}/worker/dashboard`)}
                     className="w-full max-w-sm bg-green-600 text-white font-bold py-4 rounded-xl shadow-lg active:scale-95 transition-all"
                 >
                     {isHindi ? 'डैशबोर्ड पर जाएं' : 'Go to Dashboard'}

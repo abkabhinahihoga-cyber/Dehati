@@ -81,7 +81,9 @@ export default function JobDetails({ params }: { params: Promise<{ locale: strin
         { q: isHindi ? 'कितने लोग काम कर सकते हैं?' : 'How many people can work?', a: isHindi ? 'आपके परिवार के सदस्य भी साथ में काम कर सकते हैं।' : 'Your family members can also work together.' },
     ];
     
-    const faqs = (job.faqs && job.faqs.length > 0) ? job.faqs.map((f: any) => ({ q: f.question, a: f.answer })) : defaultFaqs;
+    const faqs: Array<{ q: string; a: string }> = (job.faqs && job.faqs.length > 0)
+        ? job.faqs.map((f: { question: string; answer: string }) => ({ q: f.question, a: f.answer }))
+        : defaultFaqs;
     
     const whatsappContact = job.adminContactWhatsApp || job.assignedHub?.managerPhone || "917565089255";
     const phoneContact = job.adminContactPhone || job.assignedHub?.managerPhone || "+917565089255";

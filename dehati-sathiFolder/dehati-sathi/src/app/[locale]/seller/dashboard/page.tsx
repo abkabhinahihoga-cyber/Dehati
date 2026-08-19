@@ -30,6 +30,8 @@ interface Order {
     status: string;
     paymentMethod: string;
     orderRevenue: number;
+    qualityStatus: 'pending' | 'approved' | 'rejected' | 'rejected_pending_verification';
+    disputeStatus: 'none' | 'raised' | 'resolved';
     address: { fullName: string; fullAddress: string };
     items: { 
         name: string; 
@@ -233,6 +235,19 @@ function SellerDashboard() {
         }
         handleOrderAction(verifyPickupState.orderId, 'verify_pickup', { otp: verifyPickupState.otp });
         setVerifyPickupState({ isOpen: false, orderId: "", otp: "" });
+    }
+
+    const handleVerifyRejection = (orderId: string) => {
+        setRejectionVerifyState({ isOpen: true, orderId, otp: "" });
+    }
+
+    const submitVerifyRejection = () => {
+        if (rejectionVerifyState.otp.length !== 4) {
+            toast.error(isHindi ? 'कृपया सही रिजेक्शन कोड दर्ज करें' : 'Please enter the valid rejection code');
+            return;
+        }
+        handleOrderAction(rejectionVerifyState.orderId, 'verify_rejection', { otp: rejectionVerifyState.otp });
+        setRejectionVerifyState({ isOpen: false, orderId: "", otp: "" });
     }
 
     // --- ACTION: INVENTORY EDITING ---

@@ -6,7 +6,8 @@ import {
     Menu, X, ChevronLeft, Store, Truck, User, Search, 
     Package, Map, Phone, Bike, FileText,
     ArrowUp, ArrowDown, ExternalLink, Loader2, Briefcase, BellRing, Activity, Settings,
-    BarChart3, PieChart, Users2, Tractor, Pickaxe, Map as MapIcon, Calendar, Clock
+    BarChart3, PieChart, Users2, Tractor, Pickaxe, Map as MapIcon, Calendar, Clock,
+    Layers, Trash, ImageIcon
 } from 'lucide-react'
 import { signOut } from 'next-auth/react'
 import axios from 'axios'
@@ -1028,7 +1029,7 @@ export default function AdminDashboard() {
                                             <td className="p-4">
                                                 <div className="font-bold text-gray-800 flex items-center gap-1.5">
                                                     {user.name}
-                                                    {user.hasPush && <BellRing size={14} className="text-emerald-500 bg-emerald-50 rounded-full p-0.5" title="Push Notifications Enabled" />}
+                                                    {user.hasPush && <span title="Push Notifications Enabled"><BellRing size={14} className="text-emerald-500 bg-emerald-50 rounded-full p-0.5" /></span>}
                                                 </div>
                                                 <div className="text-xs text-gray-500">{user.mobile}</div>
                                                 {user.sellerStatus === 'pending' && <span className="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-bold">Pending Seller</span>}
