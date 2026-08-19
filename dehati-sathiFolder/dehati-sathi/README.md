@@ -52,4 +52,15 @@ DATA_SETTINGS_PROVIDER=mongodb   # safe default
 DATA_SETTINGS_PROVIDER=supabase  # after migrations and backfill
 ```
 
+For local realtime development, configure matching private secrets for the
+Next.js app and sibling socket server without printing them:
+
+```bash
+npm run dev:configure-realtime
+```
+
+The command preserves valid existing secrets, generates missing values, copies
+the existing `REDIS_URL` to the socket server, and writes only to gitignored
+local environment files. Restart both development servers afterward.
+
 Supabase secret-key and database credentials are server secrets. They must never use a `NEXT_PUBLIC_` prefix. New projects should use `SUPABASE_SECRET_KEY`; the legacy service-role variable exists only as a temporary compatibility fallback.

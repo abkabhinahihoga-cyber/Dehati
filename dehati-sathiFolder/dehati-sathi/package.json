@@ -10,7 +10,8 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit --pretty false",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
-    "db:settings:migrate": "node --env-file=.env.local --experimental-strip-types scripts/migrate-platform-settings.ts"
+    "db:settings:migrate": "node --env-file=.env.local --experimental-strip-types scripts/migrate-platform-settings.ts",
+    "dev:configure-realtime": "node scripts/configure-local-realtime.mjs"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
