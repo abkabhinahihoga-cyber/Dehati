@@ -33,6 +33,16 @@ Platform fee and coverage settings are deliberately first because they are small
 
 ## Phase 3 — Identity and hubs
 
+- Run the read-only preflight before creating or updating any identity record:
+
+  ```bash
+  npm run db:identity:preflight
+  ```
+
+- Treat every reported blocker as a stop condition. The preflight checks
+  normalized email/mobile collisions, invalid roles, orphaned hub links,
+  unusable hub coordinates, missing managers, and conflicts with rows already
+  present in Supabase. It reports counts only and never prints personal data.
 - Backfill users with UUIDs and `legacy_mongo_id` mappings.
 - Preserve Auth.js subject mapping; do not force-log-out villagers during migration.
 - Backfill hubs and memberships.
