@@ -1,51 +1,62 @@
 import { NextResponse } from "next/server";
-import connectDb from "@/lib/db";
-import Order from "@/app/models/order.model";
-import Hub from "@/app/models/hub.model";
+
+import { auth } from "@/auth";
 import Grocery from "@/app/models/grocery.model";
+import Hub from "@/app/models/hub.model";
+import Order from "@/app/models/order.model";
+import connectDb from "@/lib/db";
 import redis from "@/lib/redis";
-import { auth } from "@/auth"; // Depending on how auth is handled
+
+const MAX_SYNC_RECORDS = 500;
 
 export async function GET(req: Request) {
   try {
-    await connectDb();
-    
-    const { searchParams } = new URL(req.url);
-    const lastSyncStr = searchParams.get("lastSync");
-    const userId = searchParams.get("userId"); // Assuming passed for simplicity or extracted from auth token
-    
-    // For rural offline logic, if lastSync is 0, we pull the initial payload
-    const lastSyncDate = lastSyncStr ? new Date(parseInt(lastSyncStr)) : new Date(0);
-
-    // 1. Fetch updated Hubs
-    const updatedHubs = await Hub.find({ updatedAt: { $gt: lastSyncDate } }).lean();
-
-    // 2. Fetch updated Orders for this specific user
-    let updatedOrders: any[] = [];
-    if (userId) {
-      updatedOrders = await Order.find({ 
-        user: userId, 
-        updatedAt: { $gt: lastSyncDate } 
-      }).lean();
+    const authSession = await auth();
+    if (!authSession?.user?.id) {
+      return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
     }
 
-    // 3. Fetch AI Dynamic Feed (Cached in Redis)
-    let aiGroceryFeed: any[] = [];
-    let aiStudentFeed: any[] = [];
-    
-    if (userId && redis) {
-      const groceryKey = `user:rec:${userId}:grocery`;
-      const studentKey = `user:rec:${userId}:student`;
-      
-      const groceryIds = await redis.lrange(groceryKey, 0, -1);
-      const studentIds = await redis.lrange(studentKey, 0, -1);
-      
-      if (groceryIds.length > 0) {
-         aiGroceryFeed = await Grocery.find({ _id: { $in: groceryIds } }).lean();
-      }
-      if (studentIds.length > 0) {
-         aiStudentFeed = await Grocery.find({ _id: { $in: studentIds } }).lean();
-      }
+    const { searchParams } = new URL(req.url);
+    const rawLastSync = searchParams.get("lastSync") ?? "0";
+    const lastSync = Number(rawLastSync);
+    if (!Number.isFinite(lastSync) || lastSync < 0 || lastSync > Date.now() + 60_000) {
+      return NextResponse.json({ message: "Invalid lastSync timestamp." }, { status: 400 });
+    }
+
+    await connectDb();
+
+    const userId = authSession.user.id;
+    const lastSyncDate = new Date(lastSync);
+    const [updatedHubs, updatedOrders] = await Promise.all([
+      Hub.find({ isActive: true, updatedAt: { $gt: lastSyncDate } })
+        .select("name location coverageRadius isActive updatedAt")
+        .sort({ updatedAt: 1 })
+        .limit(MAX_SYNC_RECORDS)
+        .lean(),
+      Order.find({ user: userId, updatedAt: { $gt: lastSyncDate } })
+        .sort({ updatedAt: 1 })
+        .limit(MAX_SYNC_RECORDS)
+        .lean(),
+    ]);
+
+    let groceryFeed: unknown[] = [];
+    let studentFeed: unknown[] = [];
+    try {
+      const [groceryIds, studentIds] = await Promise.all([
+        redis.lrange(`user:rec:${userId}:grocery`, 0, 99),
+        redis.lrange(`user:rec:${userId}:student`, 0, 99),
+      ]);
+
+      [groceryFeed, studentFeed] = await Promise.all([
+        Grocery.find({ _id: { $in: groceryIds }, status: { $ne: "inactive" } })
+          .select("name category unit images retailPrice wholesalePrice retailLimit stock productType updatedAt")
+          .lean(),
+        Grocery.find({ _id: { $in: studentIds }, status: { $ne: "inactive" } })
+          .select("name category unit images retailPrice wholesalePrice retailLimit stock productType bookDetails updatedAt")
+          .lean(),
+      ]);
+    } catch (error: unknown) {
+      console.warn("Sync recommendations unavailable:", error);
     }
 
     return NextResponse.json({
@@ -54,14 +65,11 @@ export async function GET(req: Request) {
       data: {
         hubs: updatedHubs,
         orders: updatedOrders,
-        feed: {
-           grocery: aiGroceryFeed,
-           student: aiStudentFeed
-        }
-      }
+        feed: { grocery: groceryFeed, student: studentFeed },
+      },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Sync API Error:", error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
   }
 }
