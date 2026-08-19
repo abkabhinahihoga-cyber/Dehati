@@ -73,7 +73,6 @@ function GeoUpdater({ type = 'user' }: { type?: 'user' | 'delivery' }) {
         if (type === 'delivery' && sessionRef.current?.user?.id) {
             if (socketRef.current) {
                 socketRef.current.emit('update-location', {
-                    userId: sessionRef.current.user.id,
                     latitude: lat,
                     longitude: lng,
                 });
@@ -84,7 +83,6 @@ function GeoUpdater({ type = 'user' }: { type?: 'user' | 'delivery' }) {
                 lastDBSave.current = now;
                 try {
                     await axios.post('/api/socket/update-location', {
-                        userId: sessionRef.current.user.id,
                         latitude: lat,
                         longitude: lng,
                     });

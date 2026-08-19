@@ -34,7 +34,7 @@ interface IMessage {
 }
 
 // --- CONFIG ---
-const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL || "http://localhost:4000";
+const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_SERVER || process.env.NEXT_PUBLIC_SOCKET_URL || "http://localhost:5000";
 const RTC_CONFIG: RTCConfiguration = {
     iceServers: [
         { urls: "stun:stun.l.google.com:19302" },
@@ -89,72 +89,110 @@ export default function ChatPage() {
 
     // --- 1. SOCKET INIT ---
     useEffect(() => {
-        if (!session?.user) return;
-        socket.current = io(SOCKET_URL, { transports: ['websocket'] });
-        socket.current.emit("join-chat", conversationId);
+        if (!session?.user?.id || typeof conversationId !== 'string') return;
+        let active = true;
+        let activeSocket: Socket | null = null;
 
-        const s = socket.current;
+        const connectRealtime = async () => {
+            try {
+                const response = await axios.post('/api/socket/connect', { conversationId });
+                if (!active || typeof response.data?.token !== 'string') return;
 
-        // Chat Events
-        s.on("receive-message", (msg: IMessage) => {
-            setMessages(prev => [...prev, { ...msg, status: 'delivered' }]);
-            s.emit("mark-as-seen", { conversationId, messageIds: [msg._id], seenBy: session.user.id });
-        });
-        s.on("messages-seen", ({ messageIds }: { messageIds: string[] }) => {
-            setMessages(prev => prev.map(msg => (messageIds.includes(msg._id) || msg.status !== 'seen') ? { ...msg, status: 'seen' } : msg));
-        });
-        s.on("message-deleted", ({ messageId }: { messageId: string }) => {
-            setMessages(prev => prev.map(msg => msg._id === messageId ? { ...msg, isDeleted: true, text: "This message was deleted", type: 'text', fileUrl: undefined } : msg));
-        });
+                const s = io(SOCKET_URL, {
+                    transports: ['websocket'],
+                    auth: { token: response.data.token },
+                });
+                activeSocket = s;
+                socket.current = s;
 
-        // Call Events
-        s.on("incoming-call", (data: any) => {
-            if (isInCall) {
-                // Busy: Auto reject
-                s.emit("call-rejected", { conversationId });
-                return;
+                s.on("receive-message", (msg: IMessage) => {
+                    setMessages(prev => prev.some(existing => existing._id === msg._id)
+                        ? prev
+                        : [...prev, msg]);
+                    const senderId = typeof msg.sender === 'string' ? msg.sender : msg.sender?._id;
+                    if (senderId !== session.user.id) {
+                        void axios.post('/api/chat/status', { messageIds: [msg._id], status: 'seen' });
+                    }
+                });
+                s.on("messages-seen", ({ messageIds }: { messageIds: string[] }) => {
+                    setMessages(prev => prev.map(msg => messageIds.includes(msg._id) ? { ...msg, status: 'seen' } : msg));
+                });
+                s.on("messages-delivered", ({ messageIds }: { messageIds: string[] }) => {
+                    setMessages(prev => prev.map(msg => messageIds.includes(msg._id) && msg.status === 'sent' ? { ...msg, status: 'delivered' } : msg));
+                });
+                s.on("message-deleted", ({ messageId }: { messageId: string }) => {
+                    setMessages(prev => prev.map(msg => msg._id === messageId ? { ...msg, isDeleted: true, text: "This message was deleted", type: 'text', fileUrl: undefined } : msg));
+                });
+                s.on("user-typing", () => setIsTyping(true));
+                s.on("user-stop-typing", () => setIsTyping(false));
+
+                s.on("incoming-call", (data: any) => {
+                    if (isInCall) {
+                        s.emit("call-rejected", { conversationId });
+                        return;
+                    }
+                    setIsIncomingCall(true);
+                    setCallerSignal(data.offer);
+                    setCallType(data.type || 'video');
+                    playRingtone();
+                });
+
+                s.on("call-accepted", async (data: any) => {
+                    if (peerConnection.current && data.answer) {
+                        await peerConnection.current.setRemoteDescription(new RTCSessionDescription(data.answer));
+                        setCallStatus("Connected");
+                        processCandidateQueue();
+                    }
+                });
+
+                s.on("call-rejected", () => {
+                    showError("Call Declined");
+                    endCallCleanup();
+                });
+
+                s.on("new-ice-candidate", async (data: any) => {
+                    if (data.candidate) {
+                        if (peerConnection.current?.remoteDescription) {
+                            await peerConnection.current.addIceCandidate(new RTCIceCandidate(data.candidate));
+                        } else {
+                            candidatesQueue.current.push(data.candidate);
+                        }
+                    }
+                });
+
+                s.on("call-ended", () => endCallCleanup());
+            } catch (error) {
+                console.error('Secure realtime connection failed', error);
             }
-            setIsIncomingCall(true);
-            setCallerSignal(data.offer);
-            setCallType(data.type || 'video');
-            playRingtone();
-        });
-
-        s.on("call-accepted", async (data: any) => {
-            if (peerConnection.current && data.answer) {
-                await peerConnection.current.setRemoteDescription(new RTCSessionDescription(data.answer));
-                setCallStatus("Connected");
-                processCandidateQueue();
-            }
-        });
-
-        s.on("call-rejected", () => {
-            showError("Call Declined");
-            endCallCleanup();
-        });
-
-        s.on("new-ice-candidate", async (data: any) => {
-            if (data.candidate) {
-                if (peerConnection.current?.remoteDescription) {
-                    await peerConnection.current.addIceCandidate(new RTCIceCandidate(data.candidate));
-                } else {
-                    candidatesQueue.current.push(data.candidate);
-                }
-            }
-        });
-
-        s.on("call-ended", () => endCallCleanup());
+        };
 
         // Initial Data
         const fetchHistory = async () => {
             try {
                 const res = await axios.get(`/api/chat/${conversationId}`);
-                if (res.data.success) { setMessages(res.data.messages); setChatPartner(res.data.chatPartner); }
+                if (res.data.success) {
+                    setMessages(res.data.messages);
+                    setChatPartner(res.data.chatPartner);
+                    const unseenIds = (res.data.messages as IMessage[])
+                        .filter(message => {
+                            const senderId = typeof message.sender === 'string' ? message.sender : message.sender?._id;
+                            return senderId !== session.user.id && message.status !== 'seen';
+                        })
+                        .map(message => message._id);
+                    if (unseenIds.length > 0) {
+                        void axios.post('/api/chat/status', { messageIds: unseenIds.slice(0, 100), status: 'seen' });
+                    }
+                }
             } catch (e) { console.error(e); } finally { setLoading(false); }
         };
-        fetchHistory();
+        void Promise.all([connectRealtime(), fetchHistory()]);
 
-        return () => { s.disconnect(); endCallCleanup(); };
+        return () => {
+            active = false;
+            activeSocket?.disconnect();
+            socket.current = null;
+            endCallCleanup();
+        };
     }, [conversationId, session]);
 
     // Attach Streams to DOM (Crucial for Audio/Video to play)
@@ -247,9 +285,9 @@ export default function ChatPage() {
     const handleSendClick = () => { newMessage.trim() ? sendMessage() : (isRecording ? stopRecording() : startRecording()); };
     const handleTyping = (e: React.ChangeEvent<HTMLInputElement>) => {
         setNewMessage(e.target.value);
-        socket.current?.emit("typing", { conversationId, userId: session?.user?.id });
+        socket.current?.emit("typing", { conversationId });
         if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-        typingTimeoutRef.current = setTimeout(() => socket.current?.emit("stop-typing", { conversationId, userId: session?.user?.id }), 1500);
+        typingTimeoutRef.current = setTimeout(() => socket.current?.emit("stop-typing", { conversationId }), 1500);
     };
 
     const uploadFile = async (file: File) => {
@@ -276,14 +314,27 @@ export default function ChatPage() {
 
     const sendMessage = async (e?: any, type: 'text'|'image'|'video'|'audio'|'file' = 'text', fileUrl?: string, fileName?: string) => {
         if (type === 'text' && !newMessage.trim()) return;
-        const msgData: IMessage = {
-            _id: Date.now().toString(), conversationId: conversationId as string,
-            sender: { _id: session?.user?.id || 'me', name: session?.user?.name || 'Me', image: session?.user?.image || '' },
-            text: type === 'text' ? newMessage : (fileName || type), type, fileUrl, status: 'sent', createdAt: new Date().toISOString()
-        };
-        setMessages(prev => [...prev, msgData]);
-        socket.current?.emit("send-message", msgData);
-        if (type === 'text') setNewMessage(""); setShowEmoji(false);
+        const text = type === 'text' ? newMessage.trim() : (fileName || type);
+        if (type === 'text') setNewMessage("");
+        setShowEmoji(false);
+        setIsSending(true);
+        try {
+            const response = await axios.post('/api/chat/message', {
+                conversationId,
+                text,
+                type,
+                fileUrl,
+            });
+            const savedMessage = response.data.message as IMessage;
+            setMessages(prev => prev.some(message => message._id === savedMessage._id)
+                ? prev
+                : [...prev, savedMessage]);
+        } catch (error) {
+            if (type === 'text') setNewMessage(text);
+            showError("Message could not be sent");
+        } finally {
+            setIsSending(false);
+        }
     };
 
     const deleteMessage = async (messageId: string, type: 'me' | 'everyone') => {
@@ -291,7 +342,6 @@ export default function ChatPage() {
         setMessages(prev => prev.map(m => m._id === messageId ? { ...m, isDeleted: true, text: "This message was deleted", type: 'text', fileUrl: undefined } : m));
         try {
             await axios.post('/api/chat/message/delete', { messageId, type });
-            if (type === 'everyone') socket.current?.emit("delete-message", { conversationId, messageId });
         } catch (e) { showError("Delete failed"); }
     };
 

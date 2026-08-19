@@ -85,10 +85,14 @@ export default function DeliveryDashboard() {
 
     const handleAction = async (orderId: string, action: 'accept' | 'reject' | 'delivered') => {
         if(action === 'delivered' && !confirm("Confirm delivery?")) return;
+        const otp = action === 'delivered'
+            ? prompt("Enter the buyer's 4-digit delivery code")
+            : undefined;
+        if (action === 'delivered' && otp === null) return;
         
         const toastId = toast.loading("Processing...")
         try {
-            const res = await axios.put('/api/delivery/dashboard', { orderId, action })
+            const res = await axios.put('/api/delivery/dashboard', { orderId, action, otp })
             if (res.data.success) {
                 toast.success(res.data.message, { id: toastId })
                 setSelectedIds(prev => prev.filter(id => id !== orderId))

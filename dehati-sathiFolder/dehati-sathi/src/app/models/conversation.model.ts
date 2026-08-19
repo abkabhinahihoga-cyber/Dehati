@@ -5,11 +5,11 @@ const conversationSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId, 
         ref: "User" 
     }],
+    participantKey: { type: String, unique: true, sparse: true },
     lastMessage: { type: String },
     lastMessageAt: { type: Date, default: Date.now },
 }, { timestamps: true });
 
-// Ensure unique conversation between two participants
 conversationSchema.index({ participants: 1 });
 
 const Conversation = mongoose.models.Conversation || mongoose.model("Conversation", conversationSchema);

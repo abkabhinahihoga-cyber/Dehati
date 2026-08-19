@@ -159,6 +159,7 @@ export default function TrackOrderPage() {
                         
                         <div className="flex-1 w-full rounded-xl overflow-hidden border border-gray-200 bg-gray-50 relative z-0">
                             <LiveMap 
+                                orderId={order._id}
                                 driverId={order.assignedDeliveryBoy._id} 
                                 initialLat={order.assignedDeliveryBoy.location?.coordinates?.[1]} 
                                 initialLng={order.assignedDeliveryBoy.location?.coordinates?.[0]} 

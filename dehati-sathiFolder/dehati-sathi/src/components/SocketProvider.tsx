@@ -20,44 +20,43 @@ export const SocketProvider = ({ children }: { children: React.ReactNode }) => {
     const { data: session } = useSession();
 
     useEffect(() => {
-        // Connect only if authenticated
-        if (!session?.user) {
-            return;
-        }
+        if (!session?.user?.id) return;
 
-        // Initialize Socket
-        const socketInstance = io(process.env.NEXT_PUBLIC_SOCKET_SERVER || "http://localhost:5000", {
-            transports: ['websocket'], // Force websocket for performance
-        });
+        let socketInstance: Socket | null = null;
+        let cancelled = false;
 
-        socketInstance.on('connect', () => {
-            console.log('Connected to Socket Server:', socketInstance.id);
-            setIsConnected(true);
+        const connect = async () => {
+            try {
+                const response = await fetch('/api/socket/connect', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({}),
+                });
+                if (!response.ok) return;
+                const { token } = await response.json();
+                if (cancelled || typeof token !== 'string') return;
 
-            // 1. Identify User
-            socketInstance.emit("identity", session.user.id);
-
-            // 2. Join Role-Based Room (CRITICAL for Delivery Boys)
-            if (session.user.role === 'deliveryBoy') {
-                socketInstance.emit("join-room", "delivery-boys");
-                // Optional: Join specific hub room if needed later
-                // socketInstance.emit("join-room", `hub-${session.user.connectedHub}`); 
-            } else if (session.user.role === 'hub') {
-                socketInstance.emit("join-room", "hub-managers");
+                socketInstance = io(process.env.NEXT_PUBLIC_SOCKET_SERVER || "http://localhost:5000", {
+                    transports: ['websocket'],
+                    auth: { token },
+                });
+                socketInstance.on('connect', () => setIsConnected(true));
+                socketInstance.on('disconnect', () => setIsConnected(false));
+                setSocket(socketInstance);
+            } catch (error) {
+                console.error('Realtime connection failed', error);
             }
-        });
+        };
 
-        socketInstance.on('disconnect', () => {
-            console.log('Disconnected');
-            setIsConnected(false);
-        });
-
-        setSocket(socketInstance);
+        void connect();
 
         return () => {
-            socketInstance.disconnect();
+            cancelled = true;
+            socketInstance?.disconnect();
+            setSocket(null);
+            setIsConnected(false);
         }
-    }, [session]);
+    }, [session?.user?.id]);
 
     return (
         <SocketContext.Provider value={{ socket, isConnected }}>

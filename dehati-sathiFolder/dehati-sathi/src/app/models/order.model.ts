@@ -50,6 +50,8 @@ export interface IOrder extends Document {
   // New Verification & Quality Fields
   pickupOtp?: string;          // Buyer shows this to SELLER (farm-pickup only)
   deliveryOtp?: string;        // Buyer shows this to HUB (hub-pickup collection)
+  deliveryOtpFailedAttempts: number;
+  deliveryOtpLockedUntil?: Date;
   sellerHandoverCode?: string; // HUB/DELIVERY BOY shows this to SELLER to collect order
   rejectionOtp?: string;       // HUB generates this when rejecting a seller's product. Seller enters it to verify penalty.
   qualityStatus: 'pending' | 'approved' | 'rejected' | 'rejected_pending_verification';
@@ -116,6 +118,8 @@ const orderSchema = new mongoose.Schema<IOrder>(
     // Verification & Quality Fields
     pickupOtp: { type: String },
     deliveryOtp: { type: String },
+    deliveryOtpFailedAttempts: { type: Number, min: 0, default: 0 },
+    deliveryOtpLockedUntil: { type: Date },
     sellerHandoverCode: { type: String },
     rejectionOtp: { type: String },
     qualityStatus: { type: String, enum: ['pending', 'approved', 'rejected', 'rejected_pending_verification'], default: 'pending' },

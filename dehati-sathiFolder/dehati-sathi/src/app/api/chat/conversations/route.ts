@@ -34,7 +34,8 @@ export async function GET(req: NextRequest) {
 
         return NextResponse.json({ success: true, conversations: formattedConversations });
 
-    } catch (error: any) {
-        return NextResponse.json({ message: error.message }, { status: 500 });
+    } catch (error) {
+        console.error("Conversation list error:", error);
+        return NextResponse.json({ message: "Could not load conversations" }, { status: 500 });
     }
 }

@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
                 // 👇 FIRE SOCKET EVENT FOR CRON
                 await emitEventHandler({
                     event: "new-order-available",
-                    room: "delivery-boys",
+                    room: "role:deliveryBoy",
                     data: { 
                         message: `New orders released from ${hub.name}!`,
                         count: result.modifiedCount 

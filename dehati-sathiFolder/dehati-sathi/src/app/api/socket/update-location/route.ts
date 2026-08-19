@@ -1,38 +1,48 @@
+import { auth } from "@/auth";
+import Order from "@/app/models/order.model";
 import connectDb from "@/lib/db";
 import User from "@/app/models/user.model";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
     try {
+        const session = await auth();
+        if (session?.user?.role !== "deliveryBoy" || !session.user.id) {
+            return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
+        }
+
         await connectDb();
-        const body = await req.json();
-        
-        // Destructure possible incoming fields
-        const { userId, latitude, longitude, location } = body;
-
-        let coords = [0, 0];
-
-        // 1. Handle Direct Lat/Lng (sent by GeoUpdater Client)
-        if (latitude !== undefined && longitude !== undefined) {
-            coords = [longitude, latitude]; // GeoJSON is [Lng, Lat]
-        } 
-        // 2. Handle Location Object (sent by Socket Server)
-        else if (location && location.coordinates) {
-            coords = location.coordinates;
-        } 
-        else {
-            return NextResponse.json({ message: "Missing coordinates" }, { status: 400 });
+        const { latitude, longitude } = await req.json().catch(() => ({}));
+        if (
+            typeof latitude !== "number" ||
+            !Number.isFinite(latitude) ||
+            latitude < -90 ||
+            latitude > 90 ||
+            typeof longitude !== "number" ||
+            !Number.isFinite(longitude) ||
+            longitude < -180 ||
+            longitude > 180
+        ) {
+            return NextResponse.json({ message: "Invalid coordinates" }, { status: 400 });
         }
 
-        if (!userId) {
-            return NextResponse.json({ message: "Missing userId" }, { status: 400 });
+        const hasActiveAssignment = await Order.exists({
+            assignedDeliveryBoy: session.user.id,
+            status: "out_for_delivery",
+        });
+        if (!hasActiveAssignment) {
+            return NextResponse.json({ message: "No active delivery assignment" }, { status: 403 });
         }
 
-        // Update the user's location
-        const user = await User.findByIdAndUpdate(userId, {
+        const user = await User.findOneAndUpdate({
+            _id: session.user.id,
+            role: "deliveryBoy",
+            deliveryStatus: "approved",
+            isBlocked: { $ne: true },
+        }, {
             location: {
                 type: "Point",
-                coordinates: coords
+                coordinates: [longitude, latitude],
             }
         });
 
@@ -42,8 +52,8 @@ export async function POST(req: NextRequest) {
 
         return NextResponse.json({ message: "Location updated", success: true });
 
-    } catch (error: any) {
+    } catch (error) {
         console.error("Location API Error:", error);
-        return NextResponse.json({ message: error.message }, { status: 500 });
+        return NextResponse.json({ message: "Could not update location" }, { status: 500 });
     }
 }

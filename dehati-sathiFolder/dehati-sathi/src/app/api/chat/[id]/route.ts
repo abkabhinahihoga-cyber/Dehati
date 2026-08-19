@@ -3,6 +3,7 @@ import dbConnect from "@/lib/db";
 import Message from "@/app/models/message.model";
 import Conversation from "@/app/models/conversation.model";
 import { auth } from "@/auth";
+import mongoose from "mongoose";
 
 export async function GET(
     req: NextRequest, 
@@ -11,20 +12,31 @@ export async function GET(
     try {
         const { id: conversationId } = await params;
         const session = await auth();
-        if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+        if (!mongoose.isValidObjectId(conversationId)) {
+            return NextResponse.json({ error: "Invalid conversation" }, { status: 400 });
+        }
 
         await dbConnect();
 
-        // 1. Fetch Messages
-        const messages = await Message.find({ conversationId })
-            .sort({ createdAt: 1 }) // Oldest first
-            .populate("sender", "name image");
-
-        // 2. Fetch Conversation Details (to show who we are talking to)
-        const conversation = await Conversation.findById(conversationId)
+        const conversation = await Conversation.findOne({
+            _id: conversationId,
+            participants: session.user.id,
+        })
             .populate("participants", "name image role");
 
         if (!conversation) return NextResponse.json({ error: "Chat not found" }, { status: 404 });
+
+        const messages = await Message.find({
+            conversationId,
+            deletedFor: { $ne: session.user.id },
+        })
+            .sort({ createdAt: -1 })
+            .limit(500)
+            .populate("sender", "name image")
+            .lean();
+        messages.reverse();
 
         // Identify the "Other Person"
         const otherUser = conversation.participants.find(
@@ -37,7 +49,8 @@ export async function GET(
             chatPartner: otherUser 
         });
 
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        console.error("Chat history error:", error);
+        return NextResponse.json({ error: "Could not load chat" }, { status: 500 });
     }
 }

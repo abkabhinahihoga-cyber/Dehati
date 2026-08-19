@@ -29,6 +29,7 @@ function MapController({ route, center }: { route: [number, number][], center?: 
 }
 
 interface LiveMapProps {
+    orderId: string;
     driverId: string;
     initialLat?: number;
     initialLng?: number;
@@ -36,7 +37,7 @@ interface LiveMapProps {
     destinationLng?: number;
 }
 
-export default function LiveMap({ driverId, initialLat, initialLng, destinationLat, destinationLng }: LiveMapProps) {
+export default function LiveMap({ orderId, driverId, initialLat, initialLng, destinationLat, destinationLng }: LiveMapProps) {
     const { socket } = useSocket();
     
     // Robust Init: Only use initialLat if it's a valid non-zero number
@@ -50,7 +51,25 @@ export default function LiveMap({ driverId, initialLat, initialLng, destinationL
     useEffect(() => {
         if (!socket || !driverId) return;
         
-        socket.emit("track-driver", driverId);
+        let cancelled = false;
+
+        const authorizeTracking = async () => {
+            try {
+                const response = await fetch('/api/socket/connect', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ orderId }),
+                });
+                if (!response.ok) return;
+                const { token } = await response.json();
+                if (!cancelled && typeof token === 'string') {
+                    socket.emit('authorize-room', { token });
+                }
+            } catch (error) {
+                console.error('Could not authorize live tracking', error);
+            }
+        };
+        void authorizeTracking();
         
         const handleMove = (coords: { latitude: number, longitude: number }) => {
             console.log("📍 Socket Update:", coords);
@@ -58,8 +77,11 @@ export default function LiveMap({ driverId, initialLat, initialLng, destinationL
         };
         
         socket.on("driver-moved", handleMove);
-        return () => { socket.off("driver-moved", handleMove); };
-    }, [socket, driverId]);
+        return () => {
+            cancelled = true;
+            socket.off("driver-moved", handleMove);
+        };
+    }, [socket, orderId, driverId]);
 
     // Calculate Path
     useEffect(() => {

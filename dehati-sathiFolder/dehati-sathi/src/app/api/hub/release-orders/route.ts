@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
             // This tells all clients in the "delivery-boys" room to refresh
             await emitEventHandler({
                 event: "new-order-available", 
-                room: "delivery-boys",        
+                room: "role:deliveryBoy",
                 data: { 
                     message: "New delivery tasks available!", 
                     count: result.modifiedCount 

@@ -11,30 +11,52 @@ cloudinary.config({
 
 export async function POST(req: Request) {
     try {
-        // 2. Security Check: Only logged-in sellers can upload
         const session = await auth();
-        if (!session || !session.user) {
+        if (!session?.user?.id) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
-        const body = await req.json();
-        const { paramsToSign } = body;
+        if (
+            !process.env.CLOUDINARY_CLOUD_NAME ||
+            !process.env.CLOUDINARY_API_KEY ||
+            !process.env.CLOUDINARY_API_SECRET
+        ) {
+            return NextResponse.json({ error: "Media service is not configured" }, { status: 503 });
+        }
 
-        // 3. Generate Signature
+        const body = await req.json().catch(() => ({}));
+        const { paramsToSign } = body;
+        const timestamp = paramsToSign?.timestamp;
+        const folder = paramsToSign?.folder;
+        const now = Math.floor(Date.now() / 1000);
+        if (!Number.isInteger(timestamp) || Math.abs(now - timestamp) > 5 * 60) {
+            return NextResponse.json({ error: "Invalid upload timestamp" }, { status: 400 });
+        }
+        if (!["chat_media", "dehati_reels"].includes(folder)) {
+            return NextResponse.json({ error: "Invalid upload folder" }, { status: 400 });
+        }
+        if (folder === "dehati_reels" && !["seller", "hub", "admin"].includes(session.user.role)) {
+            return NextResponse.json({ error: "Seller access required" }, { status: 403 });
+        }
+
+        const safeParams: Record<string, string | number> = { timestamp, folder };
+        if (folder === "dehati_reels") {
+            safeParams.eager = "w_300,h_300,c_pad,ac_none";
+        }
+
         const signature = cloudinary.utils.api_sign_request(
-            paramsToSign,
-            process.env.CLOUDINARY_API_SECRET as string
+            safeParams,
+            process.env.CLOUDINARY_API_SECRET,
         );
 
-        // 4. Return Signature AND Keys (So frontend can use them)
         return NextResponse.json({ 
             signature,
             apiKey: process.env.CLOUDINARY_API_KEY,
             cloudName: process.env.CLOUDINARY_CLOUD_NAME
         });
 
-    } catch (error: any) {
+    } catch (error) {
         console.error("Signing Error:", error);
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: "Could not authorize media upload" }, { status: 500 });
     }
 }
