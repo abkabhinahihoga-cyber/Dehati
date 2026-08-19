@@ -1,5 +1,5 @@
 'use client'
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { motion } from "framer-motion"
 import { ArrowLeft, MapPin, User, Phone, Home, Navigation, LocateFixed, Loader2, CreditCard, Truck, Map, Store, Info, ExternalLink } from 'lucide-react'
 import { useRouter, usePathname } from 'next/navigation'
@@ -76,6 +76,7 @@ function Checkout() {
     const [radiusErrorMsg, setRadiusErrorMsg] = useState("");
 
     const [orderLoading, setOrderLoading] = useState(false)
+    const idempotencyKeyRef = useRef<string | null>(null)
     
     // Wallet State - auto-apply if user clicked "Apply" on product view page
     const [useWallet, setUseWallet] = useState(() => {
@@ -259,22 +260,18 @@ function Checkout() {
                 toast.error("Please fill in all delivery details.");
                 return;
             }
+        } else if (!userData?.name || !userData?.mobile || !pickupLocation) {
+            toast.error("Please wait for pickup details to load.");
+            return;
         }
 
         setOrderLoading(true)
         try {
             // Construct the payload
             const payload = {
-                userId: userData?._id,
                 items: cartData.map(item => ({
                     product: item._id,
-                    name: item.name,
-                    price: item.price,
-                    unit: item.unit,
                     quantity: item.quantity,
-                    images: item.images,
-                    // @ts-ignore
-                    seller: item.seller?._id || item.seller // Pass seller ID for Farm Pickup logic
                 })),
                 address: deliveryType === 'home-delivery' ? {
                     ...address,
@@ -295,9 +292,13 @@ function Checkout() {
                 walletDiscount: useWallet ? maxWalletDiscount : 0
             };
 
-            const result = await axios.post("/api/user/order", payload)
+            idempotencyKeyRef.current ??= crypto.randomUUID();
+            const result = await axios.post("/api/user/order", payload, {
+                headers: { "Idempotency-Key": idempotencyKeyRef.current },
+            })
 
-            if(result.status === 201){
+            if(result.data.success){
+                idempotencyKeyRef.current = null;
                 router.push("/user/order-success")
             }
         } catch (error: any) {

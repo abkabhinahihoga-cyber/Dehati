@@ -5,7 +5,6 @@ import connectDb from "@/lib/db";
 import Grocery from "@/app/models/grocery.model";
 import Hub from "@/app/models/hub.model";
 import User from "@/app/models/user.model";
-import MasterProduct from "@/app/models/masterProduct.model";
 import { auth } from "@/auth";
 import mongoose from "mongoose";
 
@@ -34,31 +33,10 @@ export async function GET(req: NextRequest) {
             $or: [{ status: 'active' }, { status: { $exists: false } }, { status: '' }]
         }).populate("seller", "name").sort({ createdAt: -1 }).lean();
 
-        // Fetch ALL Hub GST Master Products (admin-created with fixed global prices)
-        const masterProducts = await MasterProduct.find({
-            isHubProduct: true,
-            isActive: true
-        }).lean();
-
-        // Format master products to match Grocery shape for POS display
-        const formattedMasterProducts = masterProducts.map((mp: any) => ({
-            _id: mp._id,
-            name: mp.name,
-            nameHindi: mp.nameHindi || "",
-            category: mp.category,
-            unit: mp.unit,
-            images: mp.image ? [mp.image] : [],
-            retailPrice: mp.retailPrice || 0,
-            wholesalePrice: mp.wholesalePrice || 0,
-            price: mp.retailPrice || 0,
-            stock: 999, // GST Hub products are always available (∞ stock shown in UI)
-            seller: { _id: session.user.id, name: "Hub (GST)" },
-            isHubProduct: true,
-            masterProductId: mp._id,
+        const combinedProducts = groceryProducts.map((product: any) => ({
+            ...product,
+            isHubProduct: Boolean(product.masterProductId),
         }));
-
-        // GST products first, then seller/hub grocery items
-        const combinedProducts = [...formattedMasterProducts, ...groceryProducts];
 
         return NextResponse.json({ 
             success: true, 

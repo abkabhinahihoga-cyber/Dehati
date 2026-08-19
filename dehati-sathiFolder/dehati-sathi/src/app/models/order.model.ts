@@ -13,7 +13,8 @@ export interface IOrder extends Document {
   }[];
   isPaid: boolean;
   totalAmount: number;
-  paymentMethod: "cod"; // "online" is temporarily removed
+  paymentMethod: "cod" | "upi";
+  idempotencyKey?: string;
   
   // Flexible address to handle both Shipping Address and Pickup Location objects
   address: {
@@ -26,7 +27,8 @@ export interface IOrder extends Document {
     fullAddress: string;
     latitude: number;
     longitude: number;
-    [key: string]: any; 
+    isPickup?: boolean;
+    pickupType?: 'hub-pickup' | 'farm-pickup';
   };
   
   // New Tracking Fields
@@ -86,11 +88,11 @@ const orderSchema = new mongoose.Schema<IOrder>(
           required: true,
         },
         name: { type: String, required: true },
-        price: { type: Number, required: true },
+        price: { type: Number, min: 0, required: true },
         unit: String,
         images: [String],
-        quantity: { type: Number, required: true },
-        seller: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        quantity: { type: Number, min: 0.001, max: 10000, required: true },
+        seller: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
       },
     ],
     paymentMethod: {
@@ -98,17 +100,18 @@ const orderSchema = new mongoose.Schema<IOrder>(
       enum: ["cod", "upi"], 
       default: "cod",
     },
+    idempotencyKey: { type: String, minlength: 16, maxlength: 128 },
     isPaid: {
       type: Boolean,
       default: false,
     },
-    totalAmount: { type: Number, required: true },
+    totalAmount: { type: Number, min: 0, required: true },
     
     // New Financial Fields
-    platformFee: { type: Number, default: 0 },
-    gstAmount: { type: Number, default: 0 },
-    deliveryFee: { type: Number, default: 0 },
-    walletDiscount: { type: Number, default: 0 },
+    platformFee: { type: Number, min: 0, default: 0 },
+    gstAmount: { type: Number, min: 0, default: 0 },
+    deliveryFee: { type: Number, min: 0, default: 0 },
+    walletDiscount: { type: Number, min: 0, default: 0 },
 
     // Verification & Quality Fields
     pickupOtp: { type: String },
@@ -168,6 +171,8 @@ const orderSchema = new mongoose.Schema<IOrder>(
   },
   { timestamps: true }
 );
+
+orderSchema.index({ user: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
 
 const Order = mongoose.models.Order || mongoose.model("Order", orderSchema);
 export default Order;

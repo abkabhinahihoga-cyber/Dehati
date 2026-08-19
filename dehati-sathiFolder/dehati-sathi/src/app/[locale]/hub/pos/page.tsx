@@ -1,5 +1,5 @@
 'use client'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import Image from 'next/image'
 import { ShoppingCart, User, Plus, Minus, Search, CreditCard, Banknote, Package, CheckCircle2, Loader2, IndianRupee } from 'lucide-react'
@@ -21,6 +21,7 @@ export default function HubPOSPage() {
   const [paymentMode, setPaymentMode] = useState('cod')
   const [deliveryType, setDeliveryType] = useState('hub-pickup')
   const [processing, setProcessing] = useState(false)
+  const idempotencyKeyRef = useRef<string | null>(null)
   const [cartExpanded, setCartExpanded] = useState(false)
   const [productTab, setProductTab] = useState<'grocery' | 'book'>('grocery')
 
@@ -143,7 +144,11 @@ export default function HubPOSPage() {
         }
       }
 
-      await axios.post('/api/hub/pos', payload)
+      idempotencyKeyRef.current ??= crypto.randomUUID()
+      await axios.post('/api/hub/pos', payload, {
+        headers: { 'Idempotency-Key': idempotencyKeyRef.current },
+      })
+      idempotencyKeyRef.current = null
       toast.success(t.orderPlaced)
       
       // Reset

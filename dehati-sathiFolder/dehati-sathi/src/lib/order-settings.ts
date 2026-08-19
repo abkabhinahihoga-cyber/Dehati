@@ -1,4 +1,5 @@
 import Settings from "@/app/models/settings.model";
+import type { ClientSession } from "mongoose";
 
 export type OrderFeeSettings = {
   platformFeeTiers: Array<{
@@ -26,10 +27,12 @@ export const DEFAULT_ORDER_FEE_SETTINGS: OrderFeeSettings = {
   hubCoverageRadiusKm: 3.5,
 };
 
-export async function getOrderFeeSettings(): Promise<OrderFeeSettings> {
-  const settings = await Settings.findOne()
+export async function getOrderFeeSettings(session?: ClientSession): Promise<OrderFeeSettings> {
+  const query = Settings.findOne()
     .select("platformFeeTiers gstPercentage baseDeliveryFee deliveryFeePerKm hubCoverageRadiusKm")
     .lean<OrderFeeSettings>();
+  if (session) query.session(session);
+  const settings = await query;
 
   return settings ?? DEFAULT_ORDER_FEE_SETTINGS;
 }
