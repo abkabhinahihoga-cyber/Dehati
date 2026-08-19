@@ -7,6 +7,10 @@ import {
   PlatformSettingsValidationError,
   toOrderFeeSettings,
 } from "../src/modules/platform/settings/types.ts";
+import {
+  mismatchedPlatformSettingFields,
+  normalizeMongoPlatformSettings,
+} from "../src/modules/platform/settings/migration.ts";
 
 test("platform settings discard unknown client-controlled fields", () => {
   const normalized = normalizePlatformSettings({
@@ -47,4 +51,36 @@ test("order fee consumers receive only the required settings", () => {
     deliveryFeePerKm: 2,
     hubCoverageRadiusKm: 3.5,
   });
+});
+
+test("Mongo settings backfill fills missing legacy fields and drops metadata", () => {
+  const normalized = normalizeMongoPlatformSettings({
+    ...DEFAULT_PLATFORM_SETTINGS,
+    gstPercentage: undefined,
+    autoApproveSellers: true,
+    _id: "mongo-id",
+    role: "admin",
+  });
+
+  assert.equal(normalized.gstPercentage, DEFAULT_PLATFORM_SETTINGS.gstPercentage);
+  assert.equal(normalized.autoApproveSellers, true);
+  assert.equal("_id" in normalized, false);
+  assert.equal("role" in normalized, false);
+});
+
+test("settings reconciliation reports only fields that differ", () => {
+  const target = {
+    ...DEFAULT_PLATFORM_SETTINGS,
+    gstPercentage: 18,
+    autoApproveSellers: true,
+  };
+
+  assert.deepEqual(
+    mismatchedPlatformSettingFields(DEFAULT_PLATFORM_SETTINGS, target),
+    ["gstPercentage", "autoApproveSellers"],
+  );
+  assert.deepEqual(
+    mismatchedPlatformSettingFields(DEFAULT_PLATFORM_SETTINGS, DEFAULT_PLATFORM_SETTINGS),
+    [],
+  );
 });

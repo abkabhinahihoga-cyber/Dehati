@@ -12,4 +12,20 @@ The SQL files in `migrations/` define the target PostgreSQL schema. They are an 
 
 The app currently supports the first cutover slice, `platform_settings`, through `DATA_SETTINGS_PROVIDER`. It defaults to `mongodb`; choosing `supabase` without both server credentials fails closed.
 
+Preview the settings reconciliation before any write:
+
+```bash
+npm run db:settings:migrate
+```
+
+If the preview reports expected differences, copy the normalized MongoDB settings
+to the single Supabase `order_fees` row and verify the result:
+
+```bash
+npm run db:settings:migrate -- --apply
+```
+
+Keep `DATA_SETTINGS_PROVIDER=mongodb` until the applied migration reports no
+mismatched fields and the Supabase adapter passes the application checks.
+
 Transactional modules must use the direct PostgreSQL data layer described in the ADR. The REST adapter is intentionally limited to the single-row settings slice and is not a model for order, inventory, or ledger writes.
