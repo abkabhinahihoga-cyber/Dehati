@@ -52,4 +52,4 @@ DATA_SETTINGS_PROVIDER=mongodb   # safe default
 DATA_SETTINGS_PROVIDER=supabase  # after migrations and backfill
 ```
 
-Supabase service-role and database credentials are server secrets. They must never use a `NEXT_PUBLIC_` prefix.
+Supabase secret-key and database credentials are server secrets. They must never use a `NEXT_PUBLIC_` prefix. New projects should use `SUPABASE_SECRET_KEY`; the legacy service-role variable exists only as a temporary compatibility fallback.

@@ -85,9 +85,9 @@ Platform fee and coverage settings are deliberately first because they are small
 ```text
 DATA_SETTINGS_PROVIDER=mongodb|supabase
 SUPABASE_URL=
-SUPABASE_SERVICE_ROLE_KEY=
+SUPABASE_SECRET_KEY=
 DATABASE_URL=
 DATABASE_MIGRATION_URL=
 ```
 
-`SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, and `DATABASE_MIGRATION_URL` are server secrets. None may use the `NEXT_PUBLIC_` prefix.
+`SUPABASE_SECRET_KEY`, `DATABASE_URL`, and `DATABASE_MIGRATION_URL` are server secrets. None may use the `NEXT_PUBLIC_` prefix. A legacy `SUPABASE_SERVICE_ROLE_KEY` is accepted only as a temporary fallback.

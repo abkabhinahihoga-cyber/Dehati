@@ -11,26 +11,37 @@ type SupabaseSettingsRow = {
   value: unknown;
 };
 
-function supabaseConfiguration(): { restUrl: string; serviceRoleKey: string } {
+function supabaseConfiguration(): {
+  restUrl: string;
+  apiKey: string;
+  legacyAuthorization: boolean;
+} {
   const baseUrl = process.env.SUPABASE_URL?.replace(/\/$/, "");
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const secretKey = process.env.SUPABASE_SECRET_KEY;
+  const legacyServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const apiKey = secretKey || legacyServiceRoleKey;
 
-  if (!baseUrl || !serviceRoleKey) {
+  if (!baseUrl || !apiKey) {
     throw new Error(
-      "Supabase settings provider requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.",
+      "Supabase settings provider requires SUPABASE_URL and SUPABASE_SECRET_KEY.",
     );
   }
 
-  return { restUrl: `${baseUrl}/rest/v1`, serviceRoleKey };
+  return {
+    restUrl: `${baseUrl}/rest/v1`,
+    apiKey,
+    legacyAuthorization: !secretKey && Boolean(legacyServiceRoleKey),
+  };
 }
 
-function headers(serviceRoleKey: string, prefer?: string): HeadersInit {
-  return {
-    apikey: serviceRoleKey,
-    authorization: `Bearer ${serviceRoleKey}`,
+function headers(apiKey: string, legacyAuthorization: boolean, prefer?: string): HeadersInit {
+  const requestHeaders: HeadersInit = {
+    apikey: apiKey,
     "content-type": "application/json",
     ...(prefer ? { prefer } : {}),
   };
+  if (legacyAuthorization) requestHeaders.authorization = `Bearer ${apiKey}`;
+  return requestHeaders;
 }
 
 async function responseError(response: Response): Promise<Error> {
@@ -44,10 +55,10 @@ async function responseError(response: Response): Promise<Error> {
  */
 export class SupabasePlatformSettingsRepository implements PlatformSettingsRepository {
   async get(): Promise<PlatformSettings> {
-    const { restUrl, serviceRoleKey } = supabaseConfiguration();
+    const { restUrl, apiKey, legacyAuthorization } = supabaseConfiguration();
     const response = await fetch(
       `${restUrl}/platform_settings?key=eq.order_fees&select=value&limit=1`,
-      { headers: headers(serviceRoleKey), cache: "no-store" },
+      { headers: headers(apiKey, legacyAuthorization), cache: "no-store" },
     );
     if (!response.ok) throw await responseError(response);
 
@@ -58,10 +69,14 @@ export class SupabasePlatformSettingsRepository implements PlatformSettingsRepos
 
   async save(settings: PlatformSettings): Promise<PlatformSettings> {
     const normalized = normalizePlatformSettings(settings);
-    const { restUrl, serviceRoleKey } = supabaseConfiguration();
+    const { restUrl, apiKey, legacyAuthorization } = supabaseConfiguration();
     const response = await fetch(`${restUrl}/platform_settings?on_conflict=key`, {
       method: "POST",
-      headers: headers(serviceRoleKey, "resolution=merge-duplicates,return=representation"),
+      headers: headers(
+        apiKey,
+        legacyAuthorization,
+        "resolution=merge-duplicates,return=representation",
+      ),
       body: JSON.stringify([{ key: "order_fees", value: normalized }]),
       cache: "no-store",
     });

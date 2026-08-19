@@ -8,7 +8,7 @@ The SQL files in `migrations/` define the target PostgreSQL schema. They are an 
 2. Link the development project with the Supabase CLI.
 3. Apply the migrations to development, then run the Security and Performance advisors.
 4. Backfill and reconcile a single module in staging before enabling its provider flag.
-5. Never paste a service-role key into client code or a `NEXT_PUBLIC_` variable.
+5. Never paste a secret/service-role key into client code or a `NEXT_PUBLIC_` variable.
 
 The app currently supports the first cutover slice, `platform_settings`, through `DATA_SETTINGS_PROVIDER`. It defaults to `mongodb`; choosing `supabase` without both server credentials fails closed.
 

@@ -40,8 +40,9 @@ test("settings cutover is feature-flagged and keeps the service key server-only"
   assert.match(service, /DATA_SETTINGS_PROVIDER/);
   assert.match(service, /provider !== "mongodb" && provider !== "supabase"/);
   assert.match(supabase, /import "server-only"/);
-  assert.match(supabase, /SUPABASE_SERVICE_ROLE_KEY/);
-  assert.doesNotMatch(env, /NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(supabase, /SUPABASE_SECRET_KEY/);
+  assert.match(supabase, /legacyAuthorization/);
+  assert.doesNotMatch(env, /NEXT_PUBLIC_SUPABASE_(?:SECRET|SERVICE_ROLE)_KEY/);
 });
 
 test("admin settings and seller applications no longer import the Settings model", () => {

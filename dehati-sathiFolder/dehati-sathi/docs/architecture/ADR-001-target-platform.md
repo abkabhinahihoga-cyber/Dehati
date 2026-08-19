@@ -66,7 +66,7 @@ This prevents one seller from accepting, rejecting, refunding, or completing ano
 
 During migration, PostgreSQL tables are server-only. `anon` and `authenticated` receive no table privileges. RLS is enabled without permissive policies. Direct browser data access will be considered only after Auth.js identities can be represented in signed Supabase-compatible claims and every relevant policy has integration tests.
 
-The Supabase service-role key must never be exposed through a `NEXT_PUBLIC_` variable or sent to a browser.
+The Supabase secret key (or legacy service-role key) must never be exposed through a `NEXT_PUBLIC_` variable or sent to a browser.
 
 ## Connection policy
 
@@ -80,7 +80,7 @@ The Supabase service-role key must never be exposed through a `NEXT_PUBLIC_` var
 - **Immediate MongoDB removal:** too much unverified data and too many coupled routes; it would produce downtime and silent financial corruption.
 - **Microservices now:** the team and traffic do not justify independent deployments, distributed transactions, or duplicated observability.
 - **Supabase for everything:** video transformation, WhatsApp authentication, queues, and every realtime event have different requirements.
-- **Direct client CRUD with service-role credentials:** catastrophic authorization failure.
+- **Direct client CRUD with secret/service-role credentials:** catastrophic authorization failure.
 - **Dual writes without reconciliation:** partial failures would make MongoDB and PostgreSQL disagree with no reliable repair path.
 
 ## Exit criteria for MongoDB
